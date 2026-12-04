@@ -258,6 +258,7 @@ Deno.serve(async (req) => {
   // Version du firmware qui tourne ; mise a jour terminee quand elle atteint la cible.
   if (typeof p.fw === "string" && /^[0-9a-f]{16}$/.test(p.fw)) {
     update.fw_version = p.fw;
+    if (typeof p.fw_built === "string") update.fw_built = p.fw_built.slice(0, 32);
     if (p.fw === dev.fw_target) { update.fw_error = null; update.fw_progress = null; }
   }
   if (typeof p.ota_error === "string") {

@@ -238,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
                                 return
                             if not run:
                                 self.sse("done", {})
-                                return
+                                return   # pas de REBOOT : l'installation suit (sinon 3 min plus tard)
                             s.write(b"TEST\n")
                             sent_test = True
                             deadline = time.time() + 300   # reseau 90 s + GPS 60 s + marges
@@ -252,6 +252,7 @@ class Handler(BaseHTTPRequestHandler):
                             warn = [k for k, v in results.items() if v == "warn"]
                             verdict = ("échec : " + ", ".join(bad)) if bad else ("ok, à surveiller : " + ", ".join(warn)) if warn else "ok"
                             noter(ident, verdict)
+                            s.write(b"REBOOT\n")   # le boitier reprend son fonctionnement normal
                             self.sse("done", {"verdict": verdict})
                             return
                         elif not line.startswith("ets ") and not line.startswith("rst:"):

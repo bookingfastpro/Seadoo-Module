@@ -40,6 +40,9 @@ static String devId, devKey, devSerial, claimCode, claimHash;
 #define NAUTIX_PRODUCTION 0   // 1 = logiciel des boitiers neufs (env production) : jamais d'identite en dur
 #endif
 static const char FW_MARK[] = "NAUTIX-FW:t-sim7600";   // reconnu par le panel avant une mise a jour
+// Date de compilation, lue par le panel dans le fichier : il previent avant d'installer
+// une version plus ancienne que celle du boitier.
+static const char FW_BUILD[] = "NAUTIX-BUILD:" __DATE__ " " __TIME__;
 
 #ifndef SNIFFER_WEB
 #define SNIFFER_WEB 1          // page web locale en mode sniffer (voir sniffer_web.h)
@@ -1176,6 +1179,7 @@ static void addCellLocation(JsonDocument &doc, bool gpsFix) {
 static void addStatus(JsonDocument &doc) {
   doc["uptime_s"] = millis() / 1000;
   doc["fw"] = fwVersion();
+  doc["fw_built"] = FW_BUILD + 13;
   doc["serial"] = devSerial;
   doc["claim_h"] = claimHash;   // permet au serveur d'enregistrer un boitier neuf
   if (otaError.length()) doc["ota_error"] = otaError;
@@ -1740,13 +1744,21 @@ static void workshopLoop() {
   Serial.println("# Mode atelier : le boitier reste eveille (TEST, ID, REBOOT)");
   wsIdentity();
   String l;
+  uint32_t lastCmd = millis();
   for (;;) {
+    // Oublie a l'atelier : reprise du fonctionnement normal apres 3 min sans commande.
+    if (millis() - lastCmd > 180000UL) {
+      Serial.println("# Mode atelier : 3 min sans commande, redemarrage normal");
+      Serial.flush();
+      ESP.restart();
+    }
     pollCan();
     while (Serial.available()) {
       char c = Serial.read();
       if (c == '\n' || c == '\r') {
         l.trim();
-        if (l == "TEST") workshopTest();
+        if (l.length()) lastCmd = millis();
+        if (l == "TEST") { workshopTest(); lastCmd = millis(); }
         else if (l == "ID" || l == "ATELIER") wsIdentity();
         else if (l == "REBOOT") ESP.restart();
         l = "";
@@ -1768,7 +1780,7 @@ void setup() {
   Serial.printf("\nBoitier NautiX [%s] - profil par defaut : %s\n", devId.c_str(), PROFILE_NAME);
   Serial.printf("Numero de serie : %s | Code d'appairage : %s-%s\n", devSerial.c_str(),
                 claimCode.substring(0, 4).c_str(), claimCode.substring(4).c_str());
-  Serial.printf("Logiciel : version %s (%s)\n", fwVersion(), FW_MARK);
+  Serial.printf("Logiciel : version %s (%s, compile le %s)\n", fwVersion(), FW_MARK, FW_BUILD + 13);
   inhibitWanted = prefs.getBool("inhibit_w", false);
   activeIntervalS = prefs.getUInt("active_s", ACTIVE_INTERVAL_S);
   parkedIntervalS = prefs.getUInt("parked_s", PARKED_INTERVAL_S);

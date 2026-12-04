@@ -826,7 +826,7 @@ async function drawSelected() {
 // ---------- Données ----------
 async function refresh() {
   const { data, error } = await db.from('devices')
-    .select('id,name,serial,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
+    .select('id,name,serial,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
     .order('name');
   if (error) { $('panelBody').innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
   devices = data || [];
@@ -995,6 +995,14 @@ async function changeVehicle(d) {
 
 // ---------- Mise a jour du boitier a distance ----------
 const hexOf = (u8) => [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
+// Date de compilation gravee par le logiciel (« Dec  4 2026 17:05:12 »).
+function buildDate(txt) {
+  const m = /([A-Z][a-z]{2}) +(\d{1,2}) (\d{4}) (\d\d):(\d\d):(\d\d)/.exec(txt || '');
+  if (!m) return null;
+  const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].indexOf(m[1]);
+  return mon < 0 ? null : new Date(+m[3], mon, +m[2], +m[4], +m[5], +m[6]);
+}
+const fmtBuild = (d) => d ? d.toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 function firmwareCtl(d) {
   const pending = d.fw_target && d.fw_target !== d.fw_version;
   let txt;
@@ -1002,7 +1010,7 @@ function firmwareCtl(d) {
   else if (pending && d.fw_progress) txt = `Téléchargement : ${Math.min(99, Math.round(d.fw_progress / d.fw_size * 100))} %`;
   else if (pending && d.fw_error) txt = `Échec : ${esc(d.fw_error)}. Nouvel essai au prochain démarrage`;
   else if (pending) txt = 'Mise à jour envoyée : installée au prochain contact, moteur arrêté';
-  else txt = `Version ${esc(d.fw_version.slice(0, 7))}${d.fw_error ? ` · dernier échec : ${esc(d.fw_error)}` : ''}`;
+  else txt = `Version ${esc(d.fw_version.slice(0, 7))}${buildDate(d.fw_built) ? `, compilée le ${fmtBuild(buildDate(d.fw_built))}` : ''}${d.fw_error ? ` · dernier échec : ${esc(d.fw_error)}` : ''}`;
   return `<div class="ctl">
         <div><b>Logiciel du boîtier</b><small class="${pending ? 'pending' : ''}">${txt}</small></div>
         <button class="btn line" data-act="${pending ? 'fwcancel' : 'fw'}" ${!d.fw_version && !pending ? 'disabled' : ''}>${pending ? 'Annuler' : 'Mettre à jour'}</button>
@@ -1031,9 +1039,13 @@ async function updateFirmware(d) {
   if (!text.includes('"ota_chunk"')) return 'Ce logiciel ne sait pas se mettre à jour à distance : refusé, il faudrait ensuite le câble USB';
   const ver = hexOf(buf.slice(0xB0, 0xB8));
   if (ver === d.fw_version) return 'Cette version est déjà installée';
-  const ok = await ask({ title: 'Mettre à jour le boîtier ?',
-    text: `${d.name} téléchargera la version ${ver.slice(0, 7)} (${Math.round(buf.length / 1024)} Ko) en 4G à son prochain contact, jamais moteur tournant, puis redémarrera. Compter 2 à 5 minutes.`,
-    ok: 'Envoyer la mise à jour' });
+  const fileBuilt = buildDate((text.match(/NAUTIX-BUILD:[^\0]{10,24}/) || [''])[0]);
+  const boxBuilt = buildDate(d.fw_built);
+  const older = fileBuilt && boxBuilt && fileBuilt <= boxBuilt;
+  const ok = await ask({ title: older ? 'Version plus ancienne !' : 'Mettre à jour le boîtier ?',
+    text: (older ? `Ce fichier a été compilé le ${fmtBuild(fileBuilt)}, avant le logiciel du boîtier (${fmtBuild(boxBuilt)}) : l'installer reviendrait en arrière. Vérifie que c'est le bon fichier (firmware/.pio/build/production/firmware.bin, après une compilation récente). `
+      : '') + `${d.name} téléchargera la version ${ver.slice(0, 7)}${fileBuilt ? `, compilée le ${fmtBuild(fileBuilt)}` : ''} (${Math.round(buf.length / 1024)} Ko), en 4G à son prochain contact, jamais moteur tournant, puis redémarrera. Compter 2 à 5 minutes.`,
+    ok: older ? 'Installer quand même' : 'Envoyer la mise à jour', danger: !!older });
   if (!ok) return '';
   const sum = hexOf(new Uint8Array(await crypto.subtle.digest('SHA-256', buf)));
   const path = `${d.id}/${ver}.bin`;
