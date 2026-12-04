@@ -144,6 +144,7 @@ Tableau de résultats à tenir :
 | speed_kmh | GTX 2023 | | | | | GPS téléphone |
 | fuel_pct | GTX 2023 | | | | | jauge |
 | engine_hours | GTX 2023 | 0x342 | 6-7 | gros-boutiste | ÷ 60 (minutes) | compteur (668 et 669 h) |
+| batt_v | GTX 2023 | 0x342 | 4 | – | × 0,1 | 12,3 V contact mis, 14,05 V au ralenti (charge) |
 | rpm | GTX 2026 | | | | | |
 | … | | | | | | |
 

@@ -17,6 +17,8 @@ static const CanSignal CAN_SIGNALS[] = {
   // Releve le 2026-12-04 : compteur en minutes (40140 = 669,0 h, conforme au compteur).
   {"engine_hours",  0x342, 6,    2,   true,  1.0f / 60.0f, 0.0f},
   {"coolant_c",     0x000, 0,    1,   true,  1.0f,  0.0f},
+  // Releve le 2026-12-04 : 12,3 V contact mis, 14,05 V au ralenti (charge), 12,35 V apres.
+  {"batt_v",        0x342, 4,    1,   true,  0.1f,  0.0f},
 };
 static const size_t CAN_SIGNAL_COUNT = sizeof(CAN_SIGNALS) / sizeof(CAN_SIGNALS[0]);
 

@@ -14,6 +14,7 @@ static const CanSignal CAN_SIGNALS[] = {
   {"fuel_pct",      0x000, 0,    1,   true,  1.0f,  0.0f},
   {"engine_hours",  0x000, 0,    2,   true,  1.0f,  0.0f},
   {"coolant_c",     0x000, 0,    1,   true,  1.0f,  0.0f},
+  {"batt_v",        0x000, 0,    1,   true,  1.0f,  0.0f},
 };
 static const size_t CAN_SIGNAL_COUNT = sizeof(CAN_SIGNALS) / sizeof(CAN_SIGNALS[0]);
 

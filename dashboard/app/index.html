@@ -382,7 +382,7 @@ if (!cfg) document.body.innerHTML = '<p style="padding:24px">Fichier <code>confi
 const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
 let map, mapCentered = false, markers = {}, approx = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
-let latest = {}, lastFix = {}, lastHours = {}, alertsCache = [];
+let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, alertsCache = [];
 let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné
 
 // ---------- Petites aides ----------
@@ -550,6 +550,7 @@ function renderPanel() {
   if (view === 'list' || !d) return renderList();
   const t = latest[d.id] || {};
   const hours = t.engine_hours != null ? t : lastHours[d.id];
+  const batt = t.batt_v != null ? t : lastBatt[d.id];
   const on = onlineState(d);
   const sniff = d.current_mode === 'sniffer';
   const modePending = d.current_mode && d.mode !== d.current_mode;
@@ -581,7 +582,7 @@ function renderPanel() {
       <div class="gauge-row">${svg('fuel')}<span class="lbl">Carburant</span><span class="num">${fuel == null ? '—' : fmt(fuel) + ' %'}</span>
         <div class="fuel-bar"><i class="${fuel != null && fuel < 15 ? 'low' : ''}" style="width:${fuel == null ? 0 : Math.min(100, Math.max(0, fuel))}%"></i></div></div>
       <div class="gauge-row">${svg('clock')}<span class="lbl">Heures moteur</span><span class="num"${hours && t.engine_hours == null ? ` title="Relevé ${ago(hours.ts)}"` : ''}>${hours == null ? '—' : fmt(hours.engine_hours, 1) + ' h'}</span></div>
-      <div class="gauge-row">${svg('batt')}<span class="lbl">Batterie</span><span class="num">${t.batt_v == null ? '—' : fmt(t.batt_v, 1) + ' V'}</span></div>
+      <div class="gauge-row">${svg('batt')}<span class="lbl">Batterie</span><span class="num"${batt && t.batt_v == null ? ` title="Relevé ${ago(batt.ts)}"` : ''}>${batt == null ? '—' : fmt(batt.batt_v, 1) + ' V'}</span></div>
     </div>
 
     <h2 class="sec">Commandes</h2>
@@ -785,15 +786,17 @@ async function refresh() {
   devices = data || [];
   if (selected && !devices.some((d) => d.id === selected)) { selected = null; view = 'list'; }
   await Promise.all(devices.map(async (d) => {
-    const [r, f, h] = await Promise.all([
+    const [r, f, h, b] = await Promise.all([
       db.from('telemetry').select('*').eq('device_id', d.id).order('ts', { ascending: false }).limit(1),
       db.from('telemetry').select('ts').eq('device_id', d.id).eq('fix', true).order('ts', { ascending: false }).limit(1),
       // Heures moteur : le bus ne les donne que jet-ski reveille, on garde le dernier releve.
       db.from('telemetry').select('ts,engine_hours').eq('device_id', d.id).not('engine_hours', 'is', null).order('ts', { ascending: false }).limit(1),
+      db.from('telemetry').select('ts,batt_v').eq('device_id', d.id).not('batt_v', 'is', null).order('ts', { ascending: false }).limit(1),
     ]);
     latest[d.id] = r.data?.[0];
     lastFix[d.id] = f.data?.[0]?.ts;
     lastHours[d.id] = h.data?.[0];
+    lastBatt[d.id] = b.data?.[0];
   }));
   const a = await db.from('alerts').select('ts,message').order('ts', { ascending: false }).limit(6);
   alertsCache = a.data || [];
