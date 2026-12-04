@@ -114,6 +114,14 @@
   .rename svg { width: 18px; height: 18px; }
   .empty { margin-top: 18px; padding: 20px; border-radius: 18px; background: #F1F5F4; border: 1.5px dashed var(--rule); color: var(--ink-2); }
   .topbar .spacer { flex: 1; }
+  .live { display: inline-flex; align-items: center; gap: 7px; background: var(--surface); box-shadow: var(--shadow); border-radius: 999px;
+          padding: 6px 12px; font-size: 12px; font-weight: 700; color: var(--ink-2); letter-spacing: .02em; }
+  .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+  .live.on i { background: var(--starboard); animation: livePulse 2s ease-out infinite; }
+  .live.wait i { background: var(--amber); }
+  .live.off i { background: var(--port); }
+  @keyframes livePulse { 0% { box-shadow: 0 0 0 0 rgba(20, 138, 92, .55); } 70% { box-shadow: 0 0 0 7px rgba(20, 138, 92, 0); } 100% { box-shadow: 0 0 0 0 rgba(20, 138, 92, 0); } }
+  @media (prefers-reduced-motion: reduce) { .live.on i { animation: none; } }
   .topbar .icon-btn { background: var(--surface); border: 0; box-shadow: var(--shadow); color: var(--ink); }
 
   #panel { position: absolute; z-index: 1000; top: 76px; left: 12px; bottom: 12px; width: 410px; background: var(--surface); border-radius: var(--r-panel);
@@ -399,6 +407,7 @@
   <div class="topbar">
     <div class="brand">Nauti<span>X</span></div>
     <div class="spacer"></div>
+    <span class="live wait" id="live" role="status" aria-live="polite"><i></i><span>Connexion…</span></span>
     <button class="btn icon-btn" id="logout" title="Se déconnecter" aria-label="Se déconnecter">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg>
     </button>
@@ -805,17 +814,27 @@ function drawApprox(d, t, cls) {
 // Le panneau couvre une partie de la carte : on décale le cadrage pour garder le jet-ski visible.
 function fitPad() { return window.innerWidth > 820 ? { paddingTopLeft: [440, 80], paddingBottomRight: [40, 40] } : { paddingTopLeft: [20, 80], paddingBottomRight: [20, 250] }; }
 
-async function drawSelected() {
+// Trace des 24 h : chargee une fois par module ouvert, puis prolongee point par point
+// en direct (onTelemetry). La zone, elle, est redessinee a chaque fois (c'est leger).
+let trackFor;   // undefined au depart : le premier affichage cadre la flotte
+async function drawSelected(force = false) {
   const d = devices.find((x) => x.id === selected);
-  if (track) track.remove();
   if (zone) zone.remove();
-  track = zone = null;
-  if (view === 'list' || !d) return fitFleet();
-  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-  const r = await db.from('telemetry').select('lat,lon').eq('device_id', d.id).eq('fix', true)
-    .gte('ts', since).order('ts', { ascending: true }).limit(5000);
-  const pts = (r.data || []).map((p) => [p.lat, p.lon]);
-  if (pts.length > 1) track = L.polyline(pts, { color: '#0B7A8C', weight: 4, opacity: .85, lineJoin: 'round' }).addTo(map);
+  zone = null;
+  const key = view === 'list' || !d ? null : d.id;
+  if (force || key !== trackFor) {
+    if (track) track.remove();
+    track = null;
+    trackFor = key;
+    if (!key) return fitFleet();
+    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const r = await db.from('telemetry').select('lat,lon').eq('device_id', d.id).eq('fix', true)
+      .gte('ts', since).order('ts', { ascending: true }).limit(5000);
+    if (trackFor !== key) return;           // un autre module a ete ouvert entre-temps
+    const pts = (r.data || []).map((p) => [p.lat, p.lon]);
+    track = L.polyline(pts, { color: '#0B7A8C', weight: 4, opacity: .85, lineJoin: 'round' }).addTo(map);
+  }
+  if (!key) return;
   if (d.geofence_radius_m) zone = L.circle([d.geofence_lat, d.geofence_lon], { radius: d.geofence_radius_m, color: '#0E2A3B', weight: 2, dashArray: '10 8', fill: false }).addTo(map);
   if (d.last_lat != null && !mapCentered) {
     map.fitBounds(L.latLng(d.last_lat, d.last_lon).toBounds(1500), { maxZoom: 15, ...fitPad() });
@@ -826,7 +845,7 @@ async function drawSelected() {
 // ---------- Données ----------
 async function refresh() {
   const { data, error } = await db.from('devices')
-    .select('id,name,serial,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
+    .select(DEV_COLS)
     .order('name');
   if (error) { $('panelBody').innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
   devices = data || [];
@@ -1454,6 +1473,116 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
 
+// ---------- En direct ----------
+// Supabase Realtime pousse chaque nouveau point et chaque alerte : le panel se met a jour
+// a l'instant, sans tout recharger. Les « il y a … » et l'etat en ligne / en veille
+// avancent tout seuls (affichage seul, aucune requete). Un rafraichissement complet de
+// secours tourne toutes les 2 min (30 s si le direct est coupe), jamais en arriere-plan,
+// et tout se remet a jour des le retour sur l'app.
+let liveState = 'wait', liveChannel = null, lastFull = 0, refreshing = null;
+const devTimers = {};
+
+function setLive(state) {
+  liveState = state;
+  const el = $('live');
+  if (!el) return;
+  el.className = 'live ' + state;
+  el.querySelector('span').textContent = state === 'on' ? 'En direct' : state === 'off' ? 'Hors ligne' : 'Reconnexion…';
+}
+
+// Un seul rafraichissement complet a la fois.
+function refreshNow() {
+  if (!refreshing) refreshing = refresh().finally(() => { refreshing = null; lastFull = Date.now(); });
+  return refreshing;
+}
+
+// Fiche d'un module relue apres un contact (dernier contact, mode, position…).
+const DEV_COLS = 'id,name,serial,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m';
+async function reloadDevice(id) {
+  const { data } = await db.from('devices').select(DEV_COLS).eq('id', id).maybeSingle();
+  if (!data) return;
+  const i = devices.findIndex((x) => x.id === id);
+  if (i < 0) return refreshNow();
+  devices[i] = data;
+  renderPanel();
+  drawMarkers();
+  drawSelected();
+}
+
+function onTelemetry(row) {
+  const id = row.device_id;
+  if (!devices.some((x) => x.id === id)) return refreshNow();   // module ajoute entre-temps
+  latest[id] = row;
+  if (row.engine_hours != null) lastHours[id] = row;
+  if (row.batt_v != null) lastBatt[id] = row;
+  if (row.fix) {
+    lastFix[id] = row.ts;
+    if (track && trackFor === id && row.lat != null) track.addLatLng([row.lat, row.lon]);
+  }
+  const d = devices.find((x) => x.id === id);
+  d.last_seen = row.ts;                                     // affiche le contact tout de suite
+  if (row.fix) { d.last_lat = row.lat; d.last_lon = row.lon; }
+  d.last_can_alive = row.can_alive;
+  renderPanel();
+  drawMarkers();
+  // Le serveur met a jour la fiche du module juste apres le point : on la relit ensuite.
+  clearTimeout(devTimers[id]);
+  devTimers[id] = setTimeout(() => reloadDevice(id), 1500);
+}
+
+function onAlert(row) {
+  alertsCache = [row, ...alertsCache].slice(0, 6);
+  toast(row.message);
+  renderPanel();
+}
+
+function subscribeLive() {
+  if (liveChannel) db.removeChannel(liveChannel);
+  setLive(navigator.onLine === false ? 'off' : 'wait');
+  liveChannel = db.channel('nautix-live')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'telemetry' }, (p) => onTelemetry(p.new))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'alerts' }, (p) => onAlert(p.new))
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        const was = liveState;
+        setLive('on');
+        if (was !== 'on' && Date.now() - lastFull > 5000) refreshNow();   // rattrape ce qui a ete manque
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        setLive(navigator.onLine === false ? 'off' : 'wait');
+      }
+    });
+}
+
+function initLive() {
+  subscribeLive();
+  // Affichage seul (aucune requete) : « il y a … », en ligne / en veille, decompte du reveil.
+  setInterval(() => {
+    if (document.hidden || !devices.length) return;
+    renderPanel();
+    drawMarkers();
+  }, 15000);
+  // Secours : rafraichissement complet espace, jamais en arriere-plan.
+  setInterval(() => {
+    if (document.hidden) return;
+    const every = liveState === 'on' ? 120000 : 30000;
+    if (Date.now() - lastFull >= every) refreshNow();
+    // Mise a jour du logiciel en cours : progression du telechargement toutes les 5 s.
+    const d = devices.find((x) => x.id === selected);
+    if (d && d.fw_target && d.fw_target !== d.fw_version && view !== 'list') reloadDevice(d.id);
+  }, 5000);
+  // Retour sur l'app (iPhone, onglet en arriere-plan, veille du PC) : tout se remet a jour.
+  const wake = () => {
+    if (document.hidden) return;
+    if (liveState !== 'on') subscribeLive();
+    if (Date.now() - lastFull > 3000) refreshNow();
+  };
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('focus', wake);
+  window.addEventListener('pageshow', wake);
+  window.addEventListener('online', () => { subscribeLive(); refreshNow(); });
+  window.addEventListener('offline', () => setLive('off'));
+}
+
 // ---------- Démarrage ----------
 function start() {
   $('login').hidden = true;
@@ -1465,7 +1594,7 @@ function start() {
       maxZoom: 19, attribution: '&copy; OpenStreetMap', className: 'sea-tiles',
     }).addTo(map);
     initSheet();
-    setInterval(refresh, 15000);
+    initLive();
     initMqtt();
   }
   db.rpc('is_admin').then(({ data }) => { isAdmin = data === true; catalog = null; if (devices.length) renderPanel(); });
