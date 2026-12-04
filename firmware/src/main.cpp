@@ -934,11 +934,29 @@ static void httpEnd() {
   modem.waitResponse(2000);
 }
 
+static int httpReadBinary(uint32_t off, uint32_t n, uint8_t *dst);
+
 static bool httpsPost(const String &body, String &response, int &status) {
   response = "";
   int len = 0;
   bool ok = httpPostSend(body, status, len);
-  if (ok && len > 0) {
+  if (ok && len > 1024 && len <= 16384) {
+    // Longue reponse (zones interdites, decodage) : lue par morceaux de 1 Ko.
+    uint8_t *buf = (uint8_t *)malloc(len + 1);
+    int got = 0;
+    while (buf && got < len) {
+      int n = httpReadBinary(got, min(1024, len - got), buf + got);
+      if (n <= 0) break;
+      got += n;
+    }
+    if (buf && got == len) {
+      buf[len] = 0;
+      response = (const char *)buf;
+    } else {
+      Serial.printf("# Reponse longue illisible : %d/%d octets\n", got, len);
+    }
+    free(buf);
+  } else if (ok && len > 0) {
     if (len > 1024) len = 1024;
     modem.sendAT(GF("+HTTPREAD=0,"), len);
     // Selon la version du modem, l'entete de reponse varie : on lit tout jusqu'au
@@ -1147,6 +1165,109 @@ static void applyModeFromServer(const char *m) {
   ESP.restart();
 }
 
+// ---------- Zones interdites gardees dans le boitier ----------
+// Le serveur envoie les zones interdites du compte ; le boitier les garde en memoire
+// (NVS, conservee hors tension) et verifie lui-meme, chaque seconde moteur tournant,
+// s'il est dans l'une d'elles : ca marche aussi sans 4G (le GPS n'a pas besoin du
+// reseau). La limitation automatique de la vitesse viendra avec la commande de bridage
+// du calculateur (DIAG_LIMIT_ENABLE, docs/08) : zoneLimitApply() est pret pour elle.
+#define ZONE_MAX 16
+#define ZONE_PTS_MAX 400
+struct ZoneDef { int32_t id; uint8_t limitKmh; uint16_t first, n; float minLat, maxLat, minLon, maxLon; };
+struct ZoneBlob { uint8_t count; uint16_t npts; ZoneDef z[ZONE_MAX]; float pts[ZONE_PTS_MAX][2]; };
+static ZoneBlob zb;                 // zones en memoire vive (copie de la NVS)
+static String zonesVer = "";        // version recue du serveur, renvoyee a chaque contact
+static int curZone = -1;            // zone ou se trouve le jet-ski (-1 = aucune)
+static uint32_t zoneOutMs = 0;      // debut de la sortie (on attend 10 s pour confirmer)
+
+static bool inZone(const ZoneDef &z, float lat, float lon) {
+  if (lat < z.minLat || lat > z.maxLat || lon < z.minLon || lon > z.maxLon) return false;
+  bool in = false;
+  for (int i = 0, j = z.n - 1; i < z.n; j = i++) {
+    float yi = zb.pts[z.first + i][0], xi = zb.pts[z.first + i][1];
+    float yj = zb.pts[z.first + j][0], xj = zb.pts[z.first + j][1];
+    if (((yi > lat) != (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi)) in = !in;
+  }
+  return in;
+}
+
+// Entree / sortie de zone : c'est ici que le bridage s'appliquera.
+static void zoneLimitApply(int idx) {
+  if (idx >= 0)
+    Serial.printf("# Zone interdite %ld : entree (vitesse limite %u km/h)\n", (long)zb.z[idx].id, zb.z[idx].limitKmh);
+  else
+    Serial.println("# Zone interdite : sortie");
+#if DIAG_LIMIT_ENABLE
+  applySpeedLimit(speedLimitWanted || (idx >= 0 && zb.z[idx].limitKmh > 0));
+#endif
+}
+
+// Appelee a chaque position (1 Hz moteur tournant).
+static void zoneCheck(float lat, float lon) {
+  int found = -1;
+  for (int i = 0; i < zb.count; i++) if (inZone(zb.z[i], lat, lon)) { found = i; break; }
+  if (found >= 0) {
+    zoneOutMs = 0;
+    if (found != curZone) { curZone = found; zoneLimitApply(curZone); }
+  } else if (curZone >= 0) {
+    if (!zoneOutMs) zoneOutMs = millis();
+    else if (millis() - zoneOutMs > 10000) { curZone = -1; zoneOutMs = 0; zoneLimitApply(-1); }
+  }
+}
+
+// {"v":"ab12cd34","list":[{"id":3,"l":10,"p":[[41.59,9.28],...]}, ...]}
+static bool applyZonesJson(JsonVariantConst zs) {
+  JsonArrayConst list = zs["list"].as<JsonArrayConst>();
+  if (list.isNull()) return false;
+  static ZoneBlob next;
+  memset(&next, 0, sizeof(next));
+  for (JsonObjectConst o : list) {
+    JsonArrayConst pts = o["p"].as<JsonArrayConst>();
+    int n = pts.size();
+    if (n < 3 || next.count >= ZONE_MAX || next.npts + n > ZONE_PTS_MAX) continue;
+    ZoneDef &z = next.z[next.count];
+    z.id = o["id"] | 0;
+    z.limitKmh = o["l"] | 0;
+    z.first = next.npts;
+    z.n = n;
+    z.minLat = z.minLon = 1e9f;
+    z.maxLat = z.maxLon = -1e9f;
+    for (JsonArrayConst pt : pts) {
+      float la = pt[0] | 0.0f, lo = pt[1] | 0.0f;
+      next.pts[next.npts][0] = la;
+      next.pts[next.npts][1] = lo;
+      next.npts++;
+      z.minLat = min(z.minLat, la); z.maxLat = max(z.maxLat, la);
+      z.minLon = min(z.minLon, lo); z.maxLon = max(z.maxLon, lo);
+    }
+    next.count++;
+  }
+  zb = next;
+  curZone = -1;                     // re-evaluee a la prochaine position
+  zoneOutMs = 0;
+  prefs.putBytes("zones", &zb, sizeof(zb));
+  return true;
+}
+
+static void loadZones() {
+  memset(&zb, 0, sizeof(zb));
+  zonesVer = prefs.getString("zonesv", "");
+  if (prefs.getBytesLength("zones") == sizeof(zb)) prefs.getBytes("zones", &zb, sizeof(zb));
+  else zonesVer = "";
+  if (zb.count) Serial.printf("Zones interdites : %u en memoire (%u points)\n", zb.count, zb.npts);
+}
+
+// Reponse serveur : {"zones":{"v":...,"list":[...]}} quand la version a change.
+static void applyZonesFromServer(JsonDocument &r) {
+  if (!r["zones"].is<JsonObject>()) return;
+  const char *v = r["zones"]["v"] | "";
+  if (!*v || zonesVer == v) return;
+  if (!applyZonesJson(r["zones"])) return;
+  zonesVer = v;
+  prefs.putString("zonesv", zonesVer);
+  Serial.printf("# Zones interdites recues : %u (%u points), version %s\n", zb.count, zb.npts, v);
+}
+
 static void handleServerResponse(const String &response) {
   JsonDocument doc;
   DeserializationError jerr = deserializeJson(doc, response);
@@ -1190,6 +1311,7 @@ static void handleServerResponse(const String &response) {
   prefs.putBool("inhibit_w", inhibitWanted);
   applyInhibit();
   applySignalsFromServer(doc);
+  applyZonesFromServer(doc);
   handleOta(doc);
   applyModeFromServer(doc["mode"] | "");
 }
@@ -1335,6 +1457,7 @@ static void sampleGps() {
     gpsN--;
   }
   gpsBuf[gpsN++] = {last, la, lo, sp, rpm};
+  zoneCheck(la, lo);
 }
 
 // Ajoute les releves en attente au message (et vide les tampons).
@@ -1443,6 +1566,7 @@ static void buildReportBody(String &body, bool fix, float lat, float lon, float 
   int csq = signalQuality();
   if (csq != 99) doc["rssi"] = csq;      // 99 = pas encore mesure : on n'envoie pas de faux signal
   doc["sig_ver"] = sigVer;
+  doc["zones_v"] = zonesVer;
   addStatus(doc);
   addLive(doc);
   addCellLocation(doc, fix);
@@ -1499,6 +1623,7 @@ static void sendLive() {
   doc["live_only"] = true;
   doc["fw"] = fwVersion();
   doc["sig_ver"] = sigVer;
+  doc["zones_v"] = zonesVer;
   addLive(doc);
   if (doc["live"].isNull()) return;
   String body, response;
@@ -1775,6 +1900,7 @@ static void snifferHeartbeat() {
   int csq = signalQuality();
   if (csq != 99) doc["rssi"] = csq;      // 99 = pas encore mesure : on n'envoie pas de faux signal
   doc["sig_ver"] = sigVer;
+  doc["zones_v"] = zonesVer;
   if (capStep.length()) {
     doc["capture"]["step"] = capStep;
     // Balade libre : nombre de points GPS ; sinon nombre de trames.
@@ -1792,6 +1918,7 @@ static void snifferHeartbeat() {
   JsonDocument r;
   if (deserializeJson(r, response)) return;
   applySignalsFromServer(r);
+  applyZonesFromServer(r);
   handleCapture(r);
   handleOta(r);
   applyModeFromServer(r["mode"] | "");
@@ -2099,6 +2226,7 @@ void setup() {
   if (sleepMode > SLEEP_DEEP) sleepMode = SLEEP_CONNECTED;
   relayWrite(prefs.getBool("inhibit", false));
   loadSignals();
+  loadZones();
   snifferMode = prefs.getBool("sniffer", SNIFFER_MODE);
   Serial.printf("Mode : %s\n", snifferMode ? "sniffer" : "suivi");
   Serial.printf("Demarrage : %s | accu du boitier %.2f V\n", resetReasonText(), boardVolts(BOARD_BAT_ADC));

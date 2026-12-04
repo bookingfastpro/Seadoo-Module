@@ -131,9 +131,17 @@ jet-ski est dans une zone (migration 021) :
 - sortie : alerte, seulement après 10 s dehors (le GPS qui tremble au bord ne crée
   pas d'alertes en série).
 
+**Zones gardées dans le boîtier.** À chaque contact, le boîtier annonce la version de
+zones qu'il a (`zones_v`) ; si elle a changé, la fonction `ingest` lui envoie les zones
+interdites du compte (16 zones et 400 points au plus, coordonnées à ~1 m). Il les garde
+en mémoire (NVS, conservée hors tension) et vérifie lui-même, à chaque position (1 par
+seconde moteur tournant), s'il est dans une zone, **même sans 4G** : le GPS n'a pas
+besoin du réseau. Sortie confirmée après 10 s dehors. Les longues réponses du serveur
+(plus de 1 Ko) sont lues par morceaux.
+
 **Pas encore de limitation automatique de la vitesse** : il faut d'abord la commande
-de bridage du calculateur (docs/08). Les zones et leur vitesse limite sont prêtes
-pour ce jour-là.
+de bridage du calculateur (docs/08). Ce jour-là, le boîtier l'appliquera lui-même
+à l'entrée d'une zone (`zoneLimitApply()` dans le firmware), avec ou sans 4G.
 
 Les points de départ sont rangés au même endroit (**Zones et départs**) : cercles
 bleus sur la carte, stockés dans `zones` avec `kind = 'home'` (migration 022).

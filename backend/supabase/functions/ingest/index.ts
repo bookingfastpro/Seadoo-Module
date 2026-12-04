@@ -175,7 +175,7 @@ Deno.serve(async (req) => {
   if (p.live_only === true) {
     await supabase.from("devices").update({ last_seen: new Date().toISOString(), last_can_alive: true })
       .eq("id", dev.id);
-    return reply(await commands(dev, p.sig_ver, p.fw));
+    return reply(await commands(dev, p.sig_ver, p.fw, p.zones_v));
   }
 
   // Mise a jour a distance : le boitier demande un morceau du firmware cible.
@@ -346,11 +346,29 @@ Deno.serve(async (req) => {
       .eq("id", cap.step).eq("device_id", dev.id).in("state", ["recording", "stopping"]);
   }
 
-  return reply(await commands(dev, p.sig_ver, p.fw));
+  return reply(await commands(dev, p.sig_ver, p.fw, p.zones_v));
 });
 
 // Consignes renvoyees au boitier a chaque contact.
-async function commands(dev: Record<string, any>, sigVer?: unknown, fw?: unknown) {
+// Zones interdites du compte, telles que le boitier les garde en memoire (memes limites
+// que lui : 16 zones, 400 points). Version = empreinte du contenu.
+async function zonesForBox(ownerId: string | null) {
+  let list: { id: number; l: number; p: number[][] }[] = [];
+  if (ownerId) {
+    const { data } = await supabase.from("zones").select("id,points,limit_kmh")
+      .eq("owner_id", ownerId).eq("kind", "forbidden").order("id");
+    let pts = 0;
+    for (const z of data ?? []) {
+      const p = (z.points as number[][]).map(([la, lo]) => [Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5]);
+      if (list.length >= 16 || pts + p.length > 400) continue;
+      pts += p.length;
+      list.push({ id: z.id, l: z.limit_kmh ?? 0, p });
+    }
+  }
+  return { v: (await sha256Hex(JSON.stringify(list))).slice(0, 12), list };
+}
+
+async function commands(dev: Record<string, any>, sigVer?: unknown, fw?: unknown, zonesV?: unknown) {
   const out: Record<string, unknown> = {
     start_inhibit: dev.start_inhibit,
     speed_limit: dev.speed_limit,
@@ -367,6 +385,12 @@ async function commands(dev: Record<string, any>, sigVer?: unknown, fw?: unknown
   if (dev.signals && dev.signals_ver > 0 && sigVer !== dev.signals_ver) {
     out.signals = dev.signals;
     out.sig_ver = dev.signals_ver;
+  }
+  // Zones interdites : envoyees quand le boitier n'a pas la derniere version (il les
+  // garde et se situe seul, meme sans 4G). Seulement aux logiciels qui savent les garder.
+  if (typeof zonesV === "string") {
+    const zs = await zonesForBox(dev.owner_id ?? null);
+    if (zs.v !== zonesV) out.zones = zs;
   }
   // Mise a jour a distance : seulement pour un firmware qui sait la faire (il rapporte fw).
   if (dev.fw_target && dev.fw_path && dev.fw_size && dev.fw_sum && typeof fw === "string" &&
