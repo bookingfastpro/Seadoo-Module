@@ -36,6 +36,9 @@
 // demarrage (voir loadIdentity). Un ancien config.h avec DEVICE_ID/DEVICE_KEY sert
 // seulement a reprendre l'identite d'un boitier deja en service.
 static String devId, devKey, devSerial, claimCode, claimHash;
+#ifndef MODEM_DTR_PIN
+#define MODEM_DTR_PIN 32      // LilyGO T-SIM7600 : DTR du modem (veille connectee)
+#endif
 #ifndef WAKE_ON_CAN_RX
 #define WAKE_ON_CAN_RX 1      // veille legere reveillee par la ligne CAN (moteur), sans fil en plus
 #endif
@@ -104,6 +107,9 @@ static bool inhibitWanted = false;                // consigne du serveur
 static bool inhibitActive = false;                // etat reel du relais
 static uint32_t activeIntervalS = ACTIVE_INTERVAL_S;
 static uint32_t parkedIntervalS = PARKED_INTERVAL_S;
+// Economie de batterie (bouton du panel) : a l'arret, modem eteint et sommeil profond
+// au lieu de la veille connectee. Garde en memoire.
+static bool powerSave = false;
 // Mode courant, choisi a chaud depuis le tableau de bord et garde en memoire (NVS).
 // SNIFFER_MODE (config.h) ne sert plus que de valeur par defaut au premier demarrage.
 static bool snifferMode = SNIFFER_MODE;
@@ -126,7 +132,9 @@ static float boardVolts(int pin) {
 struct WakeState { uint32_t magic; uint8_t lightWake; bool engineWakeOff; };
 RTC_NOINIT_ATTR static WakeState wakeState;
 enum { LIGHT_NONE = 0, LIGHT_ENGINE = 1, LIGHT_TIMER = 2 };
-static uint8_t bootLightWake = LIGHT_NONE;   // lu une fois au demarrage
+static uint8_t bootLightWake = LIGHT_NONE;   // lu au demarrage, ou au reveil de veille legere
+static uint32_t wakeMs = 0;                  // dernier demarrage ou reveil (millis)
+static bool inPlaceWake = false;             // reveil de veille legere sans redemarrage
 
 static void wakeStateInit() {
   if (wakeState.magic != WAKE_MAGIC) wakeState = {WAKE_MAGIC, LIGHT_NONE, false};
@@ -136,11 +144,13 @@ static void wakeStateInit() {
 
 // Reveil declenche par le bus CAN (moteur) : sommeil profond (broche de reveil) ou veille legere.
 static bool wokeByEngine() {
+  if (inPlaceWake) return bootLightWake == LIGHT_ENGINE;
   if (esp_reset_reason() == ESP_RST_DEEPSLEEP) return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1;
   return bootLightWake == LIGHT_ENGINE;
 }
 
 static const char *resetReasonText() {
+  if (inPlaceWake) return bootLightWake == LIGHT_ENGINE ? "reveil (moteur)" : "reveil (minuterie)";
   switch (esp_reset_reason()) {
     case ESP_RST_POWERON:   return "mise sous tension";
     case ESP_RST_BROWNOUT:  return "chute de tension";
@@ -813,6 +823,8 @@ static void modemPowerOn() {
   digitalWrite(MODEM_PWRKEY_PIN, HIGH);
   delay(300);
   digitalWrite(MODEM_PWRKEY_PIN, LOW);
+  pinMode(MODEM_DTR_PIN, OUTPUT);
+  digitalWrite(MODEM_DTR_PIN, LOW);               // modem eveille
   SerialAT.setRxBufferSize(4096);                // mise a jour a distance : lectures de 2 Ko
   SerialAT.begin(115200, SERIAL_8N1, MODEM_RX_PIN, MODEM_TX_PIN);
 }
@@ -840,6 +852,38 @@ static bool modemConnect() {
     Serial.println("Echec connexion data (APN ?)");
     return false;
   }
+  return true;
+}
+
+// ---------- Veille connectee du modem ----------
+// Au lieu d'eteindre le modem (30 a 60 s pour tout relancer), on le met en veille :
+// il reste accroche au reseau, connexion internet ouverte, pour ~2-3 mA. Au reveil,
+// il repond en quelques dizaines de ms et le boitier peut envoyer tout de suite.
+static bool modemSleeping = false;
+static void modemSleep() {
+  if (!modemReady) return;
+  modem.disableGPS();                              // le GNSS consommerait 30 a 40 mA
+  modem.sendAT(GF("+CSCLK=1"));                    // veille commandee par DTR
+  modem.waitResponse(1000);
+  digitalWrite(MODEM_DTR_PIN, HIGH);
+  modemSleeping = true;
+}
+static bool modemWake() {
+  if (!modemSleeping) return modemReady;
+  digitalWrite(MODEM_DTR_PIN, LOW);
+  modemSleeping = false;
+  bool up = false;
+  uint32_t t0 = millis();
+  while (!up && millis() - t0 < 3000) up = modem.testAT(150);
+  if (!up) {
+    Serial.println("# Modem : pas de reponse au reveil, redemarrage du modem");
+    modemReady = false;
+    return false;
+  }
+  modem.sendAT(GF("+CSCLK=0"));
+  modem.waitResponse(1000);
+  modem.enableGPS();
+  Serial.printf("# Modem reveille en %lu ms\n", (unsigned long)(millis() - t0));
   return true;
 }
 
@@ -1119,6 +1163,11 @@ static void handleServerResponse(const String &response) {
   float cr = doc["collision_radius_m"] | 0.0f;
   if (cr >= 10 && cr <= 1000) collisionRadius = cr;
 #endif
+  if (doc["power_save"].is<bool>() && doc["power_save"].as<bool>() != powerSave) {
+    powerSave = doc["power_save"].as<bool>();
+    prefs.putBool("psave", powerSave);
+    Serial.printf("# Economie de batterie : %s\n", powerSave ? "oui (sommeil profond)" : "non (veille connectee)");
+  }
   uint32_t a = doc["active_interval_s"] | 0;
   uint32_t p = doc["parked_interval_s"] | 0;
   if (a >= 5 && a <= 3600 && a != activeIntervalS) {
@@ -1303,7 +1352,7 @@ static void addStatus(JsonDocument &doc) {
   // jet-ski branche, la mesure inclut la tension de charge.
   doc["box_batt_v"] = serialized(String(boardVolts(BOARD_BAT_ADC), 2));
   // Raison du dernier demarrage, envoyee tant que le boitier tourne depuis moins de 10 min.
-  if (millis() < 600000UL) doc["reset_reason"] = resetReasonText();
+  if (millis() - wakeMs < 600000UL) doc["reset_reason"] = resetReasonText();
   doc["can_frames"] = canFrameCount;
   twai_status_info_t st;
   if (twai_get_status_info(&st) == ESP_OK) {
@@ -1442,7 +1491,6 @@ static void goToSleep() {
 #if TRANSPORT_MQTT
   if (mqtt.connected()) mqtt.disconnect();
 #endif
-  if (modemReady) modem.poweroff();
 #if COLLISION_ENABLE
   esp_now_deinit();
   WiFi.mode(WIFI_OFF);
@@ -1473,16 +1521,38 @@ static void goToSleep() {
     rxIdle = digitalRead(CAN_RX_PIN) == HIGH;
     delay(2);
   }
-  if (rxIdle && !wakeState.engineWakeOff) {
+  if (rxIdle && !wakeState.engineWakeOff && !powerSave) {
     Serial.println("# Veille legere : reveil a la premiere trame CAN ou a la minuterie");
     Serial.flush();
+    modemSleep();                        // modem en veille connectee (pas eteint)
     gpio_wakeup_enable((gpio_num_t)CAN_RX_PIN, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
     esp_light_sleep_start();
-    wakeState.lightWake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO ? LIGHT_ENGINE : LIGHT_TIMER;
-    ESP.restart();                       // redemarrage propre : modem, CAN, rapport
+    bool engine = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO;
+    gpio_wakeup_disable((gpio_num_t)CAN_RX_PIN);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    // Reprise sur place (pas de redemarrage) : le modem est toujours connecte.
+    inPlaceWake = true;
+    bootLightWake = engine ? LIGHT_ENGINE : LIGHT_TIMER;
+    wakeMs = millis();
+    Serial.printf("# Reveil (%s)\n", engine ? "moteur" : "minuterie");
+    canFrameCount = 0;
+    lastCanMs = 0;
+    if (!canStart()) Serial.println("Echec demarrage CAN");
+#if COLLISION_ENABLE
+    collisionInit();
+#endif
+    modemWake();
+    uint32_t t0 = millis();
+    while (millis() - t0 < 1500) {       // 1,5 s pour entendre le bus : moteur tournant ?
+      pollCan();
+      delay(5);
+    }
+    reportedOnce = false;                // envoi immediat (sans attendre le GPS si moteur)
+    return;
   }
-  Serial.printf("# Sommeil profond (%s)\n", wakeState.engineWakeOff ? "fausse alerte au dernier reveil" : "ligne CAN pas au repos");
+  if (modemReady) modem.poweroff();      // sommeil profond : modem eteint
+  Serial.printf("# Sommeil profond (%s)\n", powerSave ? "economie de batterie" : wakeState.engineWakeOff ? "fausse alerte au dernier reveil" : "ligne CAN pas au repos");
 #endif
 #if WAKE_PIN >= 0
   // Au repos, CRX reste au niveau haut ; des la premiere trame (moteur demarre)
@@ -1965,6 +2035,7 @@ void setup() {
   inhibitWanted = prefs.getBool("inhibit_w", false);
   activeIntervalS = prefs.getUInt("active_s", ACTIVE_INTERVAL_S);
   parkedIntervalS = prefs.getUInt("parked_s", PARKED_INTERVAL_S);
+  powerSave = prefs.getBool("psave", false);
   relayWrite(prefs.getBool("inhibit", false));
   loadSignals();
   snifferMode = prefs.getBool("sniffer", SNIFFER_MODE);

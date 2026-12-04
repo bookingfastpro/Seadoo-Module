@@ -65,12 +65,15 @@
 // transceiver) vers ce GPIO. Quand le moteur demarre, le bus s'anime et reveille
 // le boitier en ~1 s, au lieu d'attendre le prochain reveil programme.
 // Doit etre une broche RTC en entree seule : 34, 35, 36 ou 39. -1 = desactive.
-#define WAKE_PIN    34
+// Sur la carte LilyGO T-SIM7600, IO34 est le voyant d'etat du modem (STATUS), pas un fil
+// du bus : modem eteint, il tombe a 0 et reveillait le boitier en boucle. Desactive :
+// le reveil par le moteur se fait sur la ligne CAN elle-meme (veille legere).
+#define WAKE_PIN    -1
 
 // ---------- Rythme ----------
 #define ACTIVE_INTERVAL_S   30                 // jet-ski allume : un point toutes les 30 s
 #define PARKED_INTERVAL_S   1800               // a l'arret : reveil toutes les 30 min
-#define CAN_SILENCE_S       60                 // bus muet depuis 60 s = jet-ski eteint
+#define CAN_SILENCE_S       3                  // bus muet depuis 3 s = jet-ski eteint
 #define GPS_FIX_TIMEOUT_S   90
 
 // ---------- Anti-collision entre nos modules (radio directe ESP-NOW) ----------
@@ -130,6 +133,7 @@
 #define MODEM_RX_PIN     26
 #define MODEM_PWRKEY_PIN 4
 #define MODEM_FLIGHT_PIN 25
+#define MODEM_DTR_PIN    32   // veille du modem (AT+CSCLK=1) : haut = dort, bas = eveille
 #define SD_MISO_PIN 2
 #define SD_MOSI_PIN 15
 #define SD_SCLK_PIN 14
