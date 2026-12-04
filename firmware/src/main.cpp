@@ -121,7 +121,8 @@ static const char *resetReasonText() {
   switch (esp_reset_reason()) {
     case ESP_RST_POWERON:   return "mise sous tension";
     case ESP_RST_BROWNOUT:  return "chute de tension";
-    case ESP_RST_DEEPSLEEP: return "reveil";
+    case ESP_RST_DEEPSLEEP:
+      return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 ? "reveil (moteur)" : "reveil (minuterie)";
     case ESP_RST_SW:        return "redemarrage logiciel";
     case ESP_RST_PANIC:     return "plantage";
     case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "chien de garde";
@@ -130,6 +131,9 @@ static const char *resetReasonText() {
   }
 }
 static int gpsSatsUsed = -1, gpsSatsView = -1;      // derniere lecture GNSS (-1 = inconnu)
+// Reveil par le moteur coupe apres une fausse alerte (reveil sans aucune trame CAN) :
+// garde pendant le sommeil, rearme des que le bus est vu vivant.
+RTC_DATA_ATTR static bool engineWakeOff = false;
 
 // ---------- CAN ----------
 static bool canStart() {
@@ -1331,7 +1335,20 @@ static void goToSleep() {
   // Au repos, CRX reste au niveau haut ; des la premiere trame (moteur demarre)
   // il passe au bas et reveille le boitier. Les broches 34-39 sont en entree
   // seule et pilotees par le transceiver : pas de pull interne a regler.
-  esp_sleep_enable_ext1_wakeup(1ULL << WAKE_PIN, ESP_EXT1_WAKEUP_ALL_LOW);
+  // Sans le fil CRX -> WAKE_PIN, ou si la broche est deja basse, elle reveillerait le
+  // boitier aussitot, en boucle (un contact toutes les 2 min au lieu de 30) : on
+  // n'arme ce reveil que si la broche est vraiment au repos, et plus du tout apres un
+  // reveil « moteur » sans aucune trame CAN (fausse alerte), jusqu'a revoir le bus.
+  if (canFrameCount > 0) engineWakeOff = false;
+  else if (esp_reset_reason() == ESP_RST_DEEPSLEEP && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1) engineWakeOff = true;
+  bool pinIdle = true;
+  for (int i = 0; i < 20 && pinIdle; i++) {
+    pinIdle = digitalRead(WAKE_PIN) == HIGH;
+    delay(2);
+  }
+  if (pinIdle && !engineWakeOff) esp_sleep_enable_ext1_wakeup(1ULL << WAKE_PIN, ESP_EXT1_WAKEUP_ALL_LOW);
+  else Serial.printf("# Reveil par le moteur desactive pour ce sommeil (%s)\n",
+                     engineWakeOff ? "fausse alerte au dernier reveil" : "broche de reveil au niveau bas");
 #endif
   esp_deep_sleep_start();
 }

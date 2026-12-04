@@ -1028,7 +1028,13 @@ function firmwareCtl(d) {
   if (!d.fw_version) txt = 'Ancien logiciel : à flasher une fois en USB pour les mises à jour à distance';
   else if (pending && d.fw_progress) txt = `Téléchargement : ${Math.min(99, Math.round(d.fw_progress / d.fw_size * 100))} %`;
   else if (pending && d.fw_error) txt = `Échec : ${esc(d.fw_error)}. Nouvel essai au prochain démarrage`;
-  else if (pending) txt = 'Mise à jour envoyée : installée au prochain contact, moteur arrêté';
+  else if (pending) {
+    const on = onlineState(d);
+    txt = on.label === 'En ligne' ? 'Mise à jour envoyée : le boîtier la prend à son prochain contact (dans moins d’une minute)'
+      : on.label === 'En veille' ? `Mise à jour envoyée : le boîtier dort, il la prendra à son réveil (dans ${on.wake} min environ). Pour aller plus vite : le débrancher et le rebrancher`
+      : 'Mise à jour envoyée : le boîtier est hors ligne, il la prendra dès qu’il se reconnecte';
+    if (d.last_can_alive) txt += '. Jamais moteur tournant : elle attendra l’arrêt du moteur';
+  }
   else txt = `Version ${esc(d.fw_version.slice(0, 7))}${buildDate(d.fw_built) ? `, compilée le ${fmtBuild(buildDate(d.fw_built))}` : ''}${d.fw_error ? ` · dernier échec : ${esc(d.fw_error)}` : ''}`;
   return `<div class="ctl">
         <div><b>Logiciel du boîtier</b><small class="${pending ? 'pending' : ''}">${txt}</small></div>
@@ -1073,7 +1079,10 @@ async function updateFirmware(d) {
   if (up.error) return up.error.message;
   const { error } = await db.from('devices').update({ fw_target: ver, fw_path: path, fw_size: buf.length, fw_sum: sum,
     fw_error: null, fw_progress: null, fw_requested_at: new Date().toISOString() }).eq('id', d.id);
-  return error ? error.message : 'Mise à jour envoyée, installée au prochain contact du boîtier';
+  if (error) return error.message;
+  const on = onlineState(d);
+  return on.label === 'En veille' ? `Mise à jour envoyée : installée au réveil du boîtier, dans ${on.wake} min environ`
+    : 'Mise à jour envoyée : installée au prochain contact du boîtier';
 }
 
 // ---------- Commandes ----------
