@@ -8,7 +8,7 @@ brd = sys.argv[1]; outdir = sys.argv[2]
 b = pcbnew.LoadBoard(brd)
 info = {p[0]: p for p in parts.P}
 NOFIT = {"C8", "C9"}  # emplacements laisses vides (accord antenne)
-SKIP_PREFIX = ("TP", "JP", "H")
+SKIP_PREFIX = ("TP", "JP", "H", "J7")
 
 groups = collections.OrderedDict()
 cpl = []
