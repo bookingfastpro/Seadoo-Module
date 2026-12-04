@@ -74,6 +74,12 @@
   .field input, .input { height: 48px; padding: 0 14px; border-radius: var(--r-ctl); border: 1.5px solid var(--rule); background: #fff; font-size: 16px; color: var(--ink); }
   .field input:focus, .input:focus { border-color: var(--lagoon); outline: none; box-shadow: 0 0 0 3px rgba(11, 122, 140, .18); }
   .err { color: var(--port); font-size: 14px; min-height: 1em; }
+  #login form[hidden], #login .sent[hidden] { display: none; }
+  #login .swap { margin: 4px 0 0; text-align: center; font-size: 14px; color: var(--ink-2); }
+  #login .swap a { color: var(--ink); font-weight: 600; }
+  #login .field .hint { font-weight: 400; color: var(--ink-3); font-size: 12px; }
+  #login .sent { position: relative; width: min(380px, 100%); background: var(--surface); border-radius: var(--r-panel); padding: 32px 28px; box-shadow: var(--shadow); display: grid; gap: 14px; }
+  #login .sent h2 { font-family: var(--display); font-weight: 800; font-size: 30px; margin: 0; line-height: 1; }
 
   /* ---------- Application : carte plein écran + panneau ---------- */
   #app { position: fixed; inset: 0; }
@@ -227,8 +233,16 @@
   .field select:focus { border-color: var(--lagoon); outline: none; box-shadow: 0 0 0 3px rgba(11, 122, 140, .18); }
   .field select:disabled { opacity: .5; }
   .field .hint { font-weight: 400; color: var(--ink-3); font-size: 12px; }
-  .dialog .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .dialog .row3 { display: grid; grid-template-columns: 1.2fr 1fr .8fr; gap: 8px; }
+  .dialog .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .dialog .row3 { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr); gap: 8px; }
+  /* Les champs restent dans la fenetre, quelle que soit sa largeur */
+  .dialog .field, #login .field { min-width: 0; }
+  .dialog .field input, .dialog .field select, #login .field input { width: 100%; min-width: 0; box-sizing: border-box; }
+  @media (max-width: 420px) {
+    .dialog .row2 { grid-template-columns: minmax(0, 1fr); }
+    .dialog .row3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .dialog .row3 .field:first-child { grid-column: 1 / -1; }
+  }
   .dialog .form-err { color: var(--port); font-size: 14px; font-weight: 600; margin: 0; }
   .dialog .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
   .fleet-head .btn { min-height: 38px; padding: 0 14px; font-size: 14px; }
@@ -358,7 +372,25 @@
     <label class="field">Mot de passe<input id="password" type="password" autocomplete="current-password" required></label>
     <button class="btn buoy" style="margin-top:6px">Se connecter</button>
     <div id="loginErr" class="err" role="alert"></div>
+    <p class="swap">Pas encore de compte ? <a href="#inscription" data-swap="signup">Créer un compte</a></p>
   </form>
+  <form id="signupForm" hidden>
+    <h1 class="wordmark">Nauti<span>X</span></h1>
+    <p>Crée ton compte, puis ajoute tes boîtiers avec le numéro et le code de leur étiquette.</p>
+    <label class="field"><span>Nom <span class="hint">(ou société)</span></span><input id="suName" autocomplete="name" maxlength="80" required></label>
+    <label class="field">E-mail<input id="suEmail" type="email" autocomplete="email" required></label>
+    <label class="field"><span>Mot de passe <span class="hint">(8 caractères minimum)</span></span><input id="suPass" type="password" autocomplete="new-password" minlength="8" required></label>
+    <label class="field">Confirmer le mot de passe<input id="suPass2" type="password" autocomplete="new-password" minlength="8" required></label>
+    <button class="btn buoy" style="margin-top:6px">Créer mon compte</button>
+    <div id="signupErr" class="err" role="alert"></div>
+    <p class="swap">Déjà un compte ? <a href="#connexion" data-swap="login">Se connecter</a></p>
+  </form>
+  <div class="sent" id="signupSent" hidden role="status">
+    <h1 class="wordmark">Nauti<span>X</span></h1>
+    <h2>Vérifie ta boîte mail</h2>
+    <p>Un lien de confirmation a été envoyé à <b id="sentTo"></b>. Clique dessus pour activer ton compte, puis connecte-toi.</p>
+    <p class="swap"><a href="#connexion" data-swap="login">Retour à la connexion</a></p>
+  </div>
 </div>
 
 <!-- Application -->
@@ -845,6 +877,8 @@ function wireVehicle(cat, cur) {
   };
   const pick = () => cat.find((m) => m.make === mk.value && m.model === md.value && m.year === yr.value);
   const fillYear = (keep) => {
+    const ys = cat.filter((m) => m.make === mk.value && m.model === md.value);
+    if (!keep) keep = (ys.find((m) => m.ok) || {}).year;   // annee compatible en premier choix
     opts(yr, uniq(cat.filter((m) => m.make === mk.value && m.model === md.value).map((m) => m.year)).sort().reverse(), keep);
     const m = pick();
     $('vNote').textContent = m && !m.ok ? 'Pas encore décodé : visible car tu es super-admin.' : '';
@@ -853,6 +887,7 @@ function wireVehicle(cat, cur) {
     opts(md, uniq(cat.filter((m) => m.make === mk.value).map((m) => m.model)), keep);
     fillYear(keepY);
   };
+  if (!cur?.make) cur = cat.find((m) => m.ok) || cat[0];   // par defaut : un modele compatible
   opts(mk, uniq(cat.map((m) => m.make)), cur?.make);
   fillModel(cur?.model, cur?.year);
   mk.onchange = () => fillModel();
@@ -904,7 +939,7 @@ async function addModule() {
       <label class="field">Code d’appairage<input class="input code" id="aCode" placeholder="XXXX-XXXX" maxlength="9" autocomplete="off" required></label>
     </div>
     ${vehicleFields()}
-    <label class="field">Nom du module <span class="hint">(facultatif)</span><input class="input" id="aName" maxlength="40" placeholder="ex. Jet-ski n°3" autocomplete="off"></label>`,
+    <label class="field"><span>Nom du module <span class="hint">(facultatif)</span></span><input class="input" id="aName" maxlength="40" placeholder="ex. Jet-ski n°3" autocomplete="off"></label>`,
   'Ajouter le module', async () => {
     const m = pick();
     if (!m) return 'Choisis le véhicule';
@@ -1429,9 +1464,56 @@ $('loginForm').onsubmit = async (e) => {
   if (!error) start();
 };
 $('logout').onclick = async () => { await db.auth.signOut(); location.reload(); };
+
+// ---------- Creation de compte client ----------
+function showAuth(which) {
+  $('loginForm').hidden = which !== 'login';
+  $('signupForm').hidden = which !== 'signup';
+  $('signupSent').hidden = which !== 'sent';
+  const first = which === 'signup' ? $('suName') : which === 'login' ? $('email') : null;
+  if (first) first.focus();
+}
+for (const a of document.querySelectorAll('#login [data-swap]')) {
+  a.onclick = (e) => { e.preventDefault(); showAuth(a.dataset.swap); history.replaceState(null, '', a.dataset.swap === 'signup' ? '#inscription' : location.pathname); };
+}
+$('signupForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const err = $('signupErr');
+  err.textContent = '';
+  const email = $('suEmail').value.trim();
+  if ($('suPass').value !== $('suPass2').value) { err.textContent = 'Les deux mots de passe ne sont pas identiques.'; return; }
+  const btn = e.target.querySelector('button');
+  btn.disabled = true;
+  const { data, error } = await db.auth.signUp({
+    email, password: $('suPass').value,
+    options: { emailRedirectTo: location.origin + '/app/', data: { full_name: $('suName').value.trim() } },
+  });
+  btn.disabled = false;
+  if (error) {
+    const m = error.message || '';
+    err.textContent = /registered|exists/i.test(m) ? 'Un compte existe déjà avec cet e-mail : connecte-toi.'
+      : /password/i.test(m) ? 'Mot de passe trop faible : 8 caractères minimum, mélange lettres et chiffres.'
+      : /rate|too many/i.test(m) ? 'Trop de tentatives, réessaie dans quelques minutes.'
+      : /invalid/i.test(m) && /email/i.test(m) ? 'Adresse e-mail invalide.'
+      : 'Création impossible : ' + m;
+    return;
+  }
+  // Compte deja existant : Supabase renvoie un utilisateur sans identite (pas d'erreur, par securite).
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    err.textContent = 'Un compte existe déjà avec cet e-mail : connecte-toi.';
+    return;
+  }
+  if (data.session) { history.replaceState(null, '', location.pathname); start(); return; }
+  $('sentTo').textContent = email;
+  showAuth('sent');
+};
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dec && !$('dialogHost').innerHTML) closeDecode(); });
 
-db.auth.getSession().then(({ data }) => { if (data.session) start(); else $('login').hidden = false; });
+db.auth.getSession().then(({ data }) => {
+  if (data.session) return start();
+  $('login').hidden = false;
+  if (location.hash === '#inscription') showAuth('signup');
+});
 </script>
 </body>
 </html>
