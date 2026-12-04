@@ -689,12 +689,7 @@ function renderPanel() {
         <div><b>Bridage de vitesse</b><small>Engin sans pilote uniquement</small></div>
         <button class="switch danger" role="switch" aria-checked="${!!d.speed_limit}" data-act="limit" aria-label="Bridage de vitesse"></button>
       </div>
-      <div class="ctl">
-        <div><b>Économie de batterie</b><small>${d.power_save
-          ? `Sommeil profond à l’arrêt : réveil toutes les ${Math.round((d.parked_interval_s || 1800) / 60)} min, le démarrage du jet-ski n’est vu qu’au réveil suivant`
-          : 'Veille connectée : démarrage du jet-ski visible en 5 secondes environ'}</small></div>
-        <button class="switch" role="switch" aria-checked="${!!d.power_save}" data-act="psave" aria-label="Économie de batterie"></button>
-      </div>
+      ${sleepCtl(d)}
       ${isAdmin ? firmwareCtl(d) : ''}
     </div>
     ${isAdmin ? `<button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button>` : ''}
@@ -1047,6 +1042,23 @@ async function changeVehicle(d) {
   refresh();
 }
 
+// ---------- Mode a l'arret ----------
+const SLEEP_MODES = {
+  connected: { label: 'Réactif', txt: 'Démarrage du jet-ski visible en 5 s environ. 4G en veille connectée : usage quotidien, location.' },
+  watch: { label: 'Stockage', txt: 'Démarrage visible en 1 min environ. 4G éteinte, le boîtier écoute le jet-ski : stockage surveillé, l’accu dure plus longtemps.' },
+  deep: { label: 'Hibernation', txt: 'Démarrage visible au réveil suivant (jusqu’à 30 min). Tout est éteint : hivernage, l’accu tient des mois.' },
+};
+const sleepOf = (d) => d.sleep_mode || (d.power_save ? 'deep' : 'connected');
+function sleepCtl(d) {
+  const cur = sleepOf(d);
+  return `<div class="ctl" style="grid-template-columns:1fr">
+        <div><b>À l’arrêt</b><small>${SLEEP_MODES[cur].txt}</small></div>
+        <div class="seg" role="group" aria-label="Mode à l’arrêt">
+          ${Object.entries(SLEEP_MODES).map(([k, m]) => `<button data-act="sleep" data-sleep="${k}" aria-pressed="${k === cur}">${m.label}</button>`).join('')}
+        </div>
+      </div>`;
+}
+
 // ---------- Mise a jour du boitier a distance ----------
 const hexOf = (u8) => [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
 // Date de compilation gravee par le logiciel (« Dec  4 2026 17:05:12 »).
@@ -1180,10 +1192,13 @@ async function onAction(d, act, ds) {
       await db.from('devices').update({ geofence_lat: d.last_lat, geofence_lon: d.last_lon, geofence_radius_m: Math.round(r) }).eq('id', d.id);
       msg = `Zone de ${fmt(r)} m créée`;
     }
-  } else if (act === 'psave') {
-    if (!d.power_save && !await ask({ title: 'Économie de batterie ?', text: `À l’arrêt, ${d.name} éteindra sa 4G et dormira profondément : l’accu tient des mois, mais le démarrage du jet-ski ne sera vu qu’à son réveil suivant (jusqu’à ${Math.round((d.parked_interval_s || 1800) / 60)} min). Pas de changement moteur tournant.`, ok: 'Activer' })) return;
-    await db.from('devices').update({ power_save: !d.power_save }).eq('id', d.id);
-    msg = d.power_save ? 'Veille connectée réactivée, appliquée au prochain contact' : 'Économie de batterie activée, appliquée au prochain contact';
+  } else if (act === 'sleep') {
+    const m = ds.sleep;
+    if (m === sleepOf(d)) return;
+    if (m === 'deep' && !await ask({ title: 'Passer en hibernation ?', text: `À l’arrêt, ${d.name} éteindra sa 4G et dormira profondément : l’accu tient des mois, mais le démarrage du jet-ski ne sera vu qu’à son réveil suivant (jusqu’à ${Math.round((d.parked_interval_s || 1800) / 60)} min). Rien ne change moteur tournant.`, ok: 'Passer en hibernation' })) return;
+    const { error } = await db.from('devices').update({ sleep_mode: m, power_save: m === 'deep' }).eq('id', d.id);
+    if (error) return toast(error.message);
+    msg = `Mode ${SLEEP_MODES[m].label.toLowerCase()} choisi, appliqué au prochain contact du boîtier`;
   } else if (act === 'limit') {
     if (!d.speed_limit && !await ask({ title: 'Brider la vitesse ?', text: 'Uniquement pour un engin sans pilote : réduire les gaz retire la direction.', ok: 'Brider la vitesse', danger: true })) return;
     await db.from('devices').update({ speed_limit: !d.speed_limit }).eq('id', d.id);
@@ -1546,7 +1561,7 @@ function refreshNow() {
 }
 
 // Fiche d'un module relue apres un contact (dernier contact, mode, position…).
-const DEV_COLS = 'id,name,serial,power_save,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m';
+const DEV_COLS = 'id,name,serial,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m';
 async function reloadDevice(id) {
   const { data } = await db.from('devices').select(DEV_COLS).eq('id', id).maybeSingle();
   if (!data) return;

@@ -107,9 +107,13 @@ static bool inhibitWanted = false;                // consigne du serveur
 static bool inhibitActive = false;                // etat reel du relais
 static uint32_t activeIntervalS = ACTIVE_INTERVAL_S;
 static uint32_t parkedIntervalS = PARKED_INTERVAL_S;
-// Economie de batterie (bouton du panel) : a l'arret, modem eteint et sommeil profond
-// au lieu de la veille connectee. Garde en memoire.
-static bool powerSave = false;
+// Mode a l'arret, choisi dans le panel (garde en memoire) :
+//   SLEEP_CONNECTED : Reactif     - 4G en veille connectee, demarrage vu en ~5 s
+//   SLEEP_WATCH     : Stockage    - 4G eteinte, ecoute du bus : demarrage vu en ~40-60 s
+//   SLEEP_DEEP      : Hibernation - 4G eteinte, sommeil profond (reveil minuterie seul)
+enum { SLEEP_CONNECTED = 0, SLEEP_WATCH = 1, SLEEP_DEEP = 2 };
+static uint8_t sleepMode = SLEEP_CONNECTED;
+static const char *sleepModeName(uint8_t m) { return m == SLEEP_WATCH ? "stockage" : m == SLEEP_DEEP ? "hibernation" : "reactif"; }
 // Mode courant, choisi a chaud depuis le tableau de bord et garde en memoire (NVS).
 // SNIFFER_MODE (config.h) ne sert plus que de valeur par defaut au premier demarrage.
 static bool snifferMode = SNIFFER_MODE;
@@ -1163,10 +1167,15 @@ static void handleServerResponse(const String &response) {
   float cr = doc["collision_radius_m"] | 0.0f;
   if (cr >= 10 && cr <= 1000) collisionRadius = cr;
 #endif
-  if (doc["power_save"].is<bool>() && doc["power_save"].as<bool>() != powerSave) {
-    powerSave = doc["power_save"].as<bool>();
-    prefs.putBool("psave", powerSave);
-    Serial.printf("# Economie de batterie : %s\n", powerSave ? "oui (sommeil profond)" : "non (veille connectee)");
+  {
+    const char *sm = doc["sleep_mode"] | "";
+    int want = strcmp(sm, "watch") == 0 ? SLEEP_WATCH : strcmp(sm, "deep") == 0 ? SLEEP_DEEP
+             : strcmp(sm, "connected") == 0 ? SLEEP_CONNECTED : -1;
+    if (want >= 0 && want != sleepMode) {
+      sleepMode = want;
+      prefs.putUChar("sleepm", sleepMode);
+      Serial.printf("# Mode a l'arret : %s\n", sleepModeName(sleepMode));
+    }
   }
   uint32_t a = doc["active_interval_s"] | 0;
   uint32_t p = doc["parked_interval_s"] | 0;
@@ -1521,10 +1530,15 @@ static void goToSleep() {
     rxIdle = digitalRead(CAN_RX_PIN) == HIGH;
     delay(2);
   }
-  if (rxIdle && !wakeState.engineWakeOff && !powerSave) {
-    Serial.println("# Veille legere : reveil a la premiere trame CAN ou a la minuterie");
+  if (rxIdle && !wakeState.engineWakeOff && sleepMode != SLEEP_DEEP) {
+    Serial.printf("# Veille legere (%s) : reveil a la premiere trame CAN ou a la minuterie\n", sleepModeName(sleepMode));
     Serial.flush();
-    modemSleep();                        // modem en veille connectee (pas eteint)
+    if (sleepMode == SLEEP_CONNECTED) {
+      modemSleep();                      // Reactif : modem en veille connectee
+    } else if (modemReady) {
+      modem.poweroff();                  // Stockage : modem eteint, il redemarrera au besoin
+      modemReady = false;
+    }
     gpio_wakeup_enable((gpio_num_t)CAN_RX_PIN, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
     esp_light_sleep_start();
@@ -1552,7 +1566,7 @@ static void goToSleep() {
     return;
   }
   if (modemReady) modem.poweroff();      // sommeil profond : modem eteint
-  Serial.printf("# Sommeil profond (%s)\n", powerSave ? "economie de batterie" : wakeState.engineWakeOff ? "fausse alerte au dernier reveil" : "ligne CAN pas au repos");
+  Serial.printf("# Sommeil profond (%s)\n", sleepMode == SLEEP_DEEP ? "hibernation" : wakeState.engineWakeOff ? "fausse alerte au dernier reveil" : "ligne CAN pas au repos");
 #endif
 #if WAKE_PIN >= 0
   // Au repos, CRX reste au niveau haut ; des la premiere trame (moteur demarre)
@@ -2035,7 +2049,8 @@ void setup() {
   inhibitWanted = prefs.getBool("inhibit_w", false);
   activeIntervalS = prefs.getUInt("active_s", ACTIVE_INTERVAL_S);
   parkedIntervalS = prefs.getUInt("parked_s", PARKED_INTERVAL_S);
-  powerSave = prefs.getBool("psave", false);
+  sleepMode = prefs.getUChar("sleepm", SLEEP_CONNECTED);
+  if (sleepMode > SLEEP_DEEP) sleepMode = SLEEP_CONNECTED;
   relayWrite(prefs.getBool("inhibit", false));
   loadSignals();
   snifferMode = prefs.getBool("sniffer", SNIFFER_MODE);

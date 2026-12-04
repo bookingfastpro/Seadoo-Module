@@ -335,7 +335,9 @@ async function commands(dev: Record<string, any>, sigVer?: unknown, fw?: unknown
     active_interval_s: dev.active_interval_s,
     parked_interval_s: dev.parked_interval_s,
     collision_radius_m: dev.collision_radius_m,
-    power_save: dev.power_save === true,
+    // Mode a l'arret (power_save reste envoye pour les anciens logiciels : hibernation).
+    sleep_mode: dev.sleep_mode ?? (dev.power_save ? "deep" : "connected"),
+    power_save: (dev.sleep_mode ?? (dev.power_save ? "deep" : "connected")) === "deep",
     mode: dev.mode ?? "tracker",
   };
   // Decodage CAN choisi dans le tableau de bord : envoye tant que le boitier n'a
