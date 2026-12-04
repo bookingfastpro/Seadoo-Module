@@ -135,14 +135,36 @@ Deno.serve(async (req) => {
   // Regime en direct : paquet de releves pris chaque seconde moteur tournant (envoye
   // toutes les ~5 s). Le panel le recoit (Realtime) et le rejoue seconde par seconde.
   const live = p.live as Record<string, unknown> | undefined;
-  if (live && typeof live === "object" && Array.isArray(live.rpm) && live.rpm.length) {
+  // Positions chaque seconde : [age ms, lat, lon, km/h, tr/min], de la plus ancienne a la plus recente.
+  const nowMs = Date.now();
+  const gps = live && Array.isArray(live.gps)
+    ? (live.gps as unknown[]).slice(-120).map((g) => Array.isArray(g)
+      ? { age: num(g[0]), lat: num(g[1]), lon: num(g[2]), kmh: num(g[3]), rpm: num(g[4]) } : null)
+      .filter((g): g is { age: number; lat: number; lon: number; kmh: number | null; rpm: number | null } =>
+        !!g && g.age !== null && g.age >= 0 && g.age < 600000 && g.lat !== null && g.lon !== null &&
+        Math.abs(g.lat) <= 90 && Math.abs(g.lon) <= 180 && !(g.lat === 0 && g.lon === 0))
+    : [];
+  if (gps.length) {
+    await supabase.from("positions").insert(gps.map((g) => ({
+      device_id: dev.id, ts: new Date(nowMs - g.age).toISOString(), lat: g.lat, lon: g.lon, kmh: g.kmh, rpm: g.rpm,
+    })));
+    const lastPt = gps[gps.length - 1];
+    await supabase.from("devices").update({ last_lat: lastPt.lat, last_lon: lastPt.lon }).eq("id", dev.id);
+    // Positions plus vieilles que 60 jours : les balades gardent leur propre trace.
+    if (Math.random() < 0.01) {
+      await supabase.from("positions").delete().lt("ts", new Date(nowMs - 60 * 86400000).toISOString());
+    }
+  }
+  const hasRpm = live && typeof live === "object" && Array.isArray(live.rpm) && live.rpm.length > 0;
+  if (live && typeof live === "object" && (hasRpm || gps.length)) {
     const clean = (a: unknown) => Array.isArray(a) ? a.slice(-60).map((v) => num(v)) : null;
     await supabase.from("live_batches").insert({
       device_id: dev.id,
       dt_ms: num(live.dt) ?? 1000,
       age_ms: Math.max(0, num(live.age) ?? 0),
-      rpm: clean(live.rpm),
-      speed: clean(live.spd),
+      rpm: hasRpm ? clean(live.rpm) : null,
+      speed: hasRpm ? clean(live.spd) : null,
+      gps: gps.length ? gps.map((g) => [g.lat, g.lon, g.kmh, g.age]) : null,
     });
     // Table tampon : 10 dernieres minutes seulement (purge de temps en temps).
     if (Math.random() < 0.1) {

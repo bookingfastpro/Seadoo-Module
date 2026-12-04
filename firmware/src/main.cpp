@@ -1278,6 +1278,14 @@ static bool liveHasSpd = false;
 static uint32_t lastLiveSendMs = 0;
 static portMUX_TYPE liveMux = portMUX_INITIALIZER_UNLOCKED;
 
+// Position chaque seconde moteur tournant (trace precis des balades). Lue dans la
+// boucle principale (le modem n'accepte qu'une commande a la fois), envoyee avec les
+// releves de regime. 4G coupee : on garde les 90 dernieres secondes.
+#define GPS_MAX 90
+struct GpsPt { uint32_t ms; float lat, lon, kmh, rpm; };
+static GpsPt gpsBuf[GPS_MAX];
+static int gpsN = 0;
+
 static int signalIndex(const char *name) {
   for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++)
     if (strcmp(sigs[i].name, name) == 0 && sigs[i].id != 0) return i;
@@ -1308,7 +1316,28 @@ static void liveTask(void *) {
   }
 }
 
-// Ajoute les releves en attente au message (et vide le tampon).
+// Releve la position une fois par seconde (moteur tournant).
+static void sampleGps() {
+  static uint32_t last = 0;
+  if (!modemReady || millis() - last < 1000) return;
+  last = millis();
+  float la, lo, sp;
+  if (!modem.getGPS(&la, &lo, &sp)) return;
+  sp *= KNOTS_TO_KMH;
+#if COLLISION_ENABLE
+  collisionSetOwn(la, lo, sp / 3.6f);
+#endif
+  float rpm = -1;
+  int ir = signalIndex("rpm");
+  if (ir >= 0 && !signalFresh(ir, rpm)) rpm = -1;
+  if (gpsN == GPS_MAX) {
+    memmove(gpsBuf, gpsBuf + 1, (GPS_MAX - 1) * sizeof(GpsPt));
+    gpsN--;
+  }
+  gpsBuf[gpsN++] = {last, la, lo, sp, rpm};
+}
+
+// Ajoute les releves en attente au message (et vide les tampons).
 static void addLive(JsonDocument &doc) {
   float r[LIVE_MAX], v[LIVE_MAX];
   int n;
@@ -1323,18 +1352,35 @@ static void addLive(JsonDocument &doc) {
   liveN = 0;
   liveHasSpd = false;
   portEXIT_CRITICAL(&liveMux);
-  if (!n) return;
+  if (!n && !gpsN) return;
   JsonObject live = doc["live"].to<JsonObject>();
-  live["dt"] = 1000;
-  live["age"] = millis() - last;
-  JsonArray ar = live["rpm"].to<JsonArray>();
-  for (int i = 0; i < n; i++) ar.add((int)lroundf(r[i]));
-  if (hs) {
-    JsonArray as = live["spd"].to<JsonArray>();
-    for (int i = 0; i < n; i++) {
-      if (v[i] < 0) as.add(nullptr);
-      else as.add(serialized(String(v[i], 1)));
+  if (n) {
+    live["dt"] = 1000;
+    live["age"] = millis() - last;
+    JsonArray ar = live["rpm"].to<JsonArray>();
+    for (int i = 0; i < n; i++) ar.add((int)lroundf(r[i]));
+    if (hs) {
+      JsonArray as = live["spd"].to<JsonArray>();
+      for (int i = 0; i < n; i++) {
+        if (v[i] < 0) as.add(nullptr);
+        else as.add(serialized(String(v[i], 1)));
+      }
     }
+  }
+  // Positions : [age en ms, lat, lon, km/h, tr/min ou null], de la plus ancienne a la plus recente.
+  if (gpsN) {
+    uint32_t now = millis();
+    JsonArray ga = live["gps"].to<JsonArray>();
+    for (int i = 0; i < gpsN; i++) {
+      JsonArray pt = ga.add<JsonArray>();
+      pt.add(now - gpsBuf[i].ms);
+      pt.add(serialized(String(gpsBuf[i].lat, 6)));
+      pt.add(serialized(String(gpsBuf[i].lon, 6)));
+      pt.add(serialized(String(gpsBuf[i].kmh, 1)));
+      if (gpsBuf[i].rpm < 0) pt.add(nullptr);
+      else pt.add((int)lroundf(gpsBuf[i].rpm));
+    }
+    gpsN = 0;
   }
 }
 
@@ -2092,16 +2138,9 @@ void loop() {
   if (modemReady && mqtt.connected()) mqtt.loop();   // traite les consignes entrantes
 #endif
 
+  if (alive) sampleGps();                       // position chaque seconde (trace + anti-collision)
 #if COLLISION_ENABLE
-  if (alive) {
-    static uint32_t lastGps = 0;
-    if (modemReady && millis() - lastGps > 1000) {  // rafraichit sa position ~1 Hz
-      float la, lo, sp;
-      if (modem.getGPS(&la, &lo, &sp)) collisionSetOwn(la, lo, sp * KNOTS_TO_KMH / 3.6f);
-      lastGps = millis();
-    }
-    collisionTick();
-  }
+  if (alive) collisionTick();
 #endif
 
   if (!reportedOnce || (alive && now - lastReportMs >= activeIntervalMs())) {

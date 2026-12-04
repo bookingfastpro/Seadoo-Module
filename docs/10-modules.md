@@ -100,6 +100,13 @@ sur la position actuelle du jet-ski (100 m par défaut, de 20 à 5000 m).
   ignorée.
 - Point de départ déplacé, modifié ou retiré : la balade en cours se termine.
 
+**Précision :** moteur tournant, le boîtier relève sa position **chaque seconde** et
+l'envoie avec les relevés de régime (paquet toutes les ~4 s, table `positions`,
+migration 020). Le tracé suit donc exactement le passage du jet-ski ; pendant un envoi
+4G (1 à 2 s), une ou deux positions peuvent manquer. Les positions de plus de 60 jours
+sont effacées ; les balades gardent leur propre tracé. Un boîtier avec un ancien
+logiciel n'envoie qu'un point toutes les 30 s : son tracé est approximatif.
+
 La carte n'affiche plus de tracé permanent : on choisit une balade dans
 **Historique des balades** (fiche du module) pour voir son tracé. Une balade en cours
 se suit en direct. Le propriétaire peut supprimer une balade.

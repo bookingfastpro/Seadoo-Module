@@ -834,6 +834,23 @@ function bearing(a, b) {
 const distM = (a, b) => map ? map.distance(a, b) : 0;
 // Moins de 8 m entre deux points : le GPS tremble, le cap ne veut rien dire.
 const MIN_MOVE_M = 8;
+// Nouvelle position : cap mesure depuis le dernier point retenu (a petite vitesse, les
+// petits pas s'additionnent). Renvoie true si le cap a change.
+function notePosition(d, lat, lon) {
+  const from = headFrom[d.id];
+  let turned = false;
+  if (!from) headFrom[d.id] = [lat, lon];
+  else if (distM(from, [lat, lon]) >= MIN_MOVE_M) {
+    const h = bearing(from, [lat, lon]);
+    turned = heading[d.id] == null || Math.abs(((h - heading[d.id] + 540) % 360) - 180) >= 3;
+    heading[d.id] = h;
+    headFrom[d.id] = [lat, lon];
+  }
+  d.last_lat = lat;
+  d.last_lon = lon;
+  return turned;
+}
+const markerCls = (d) => `${onlineState(d).live ? 'live' : ''} ${view !== 'list' && d.id === selected ? 'sel' : ''}`;
 function markerIcon(d, cls) {
   // Fleche seulement moteur allume : a l'arret, l'ancien cap serait trompeur.
   const h = d.last_can_alive ? heading[d.id] : null;
@@ -848,7 +865,7 @@ function drawCollCircle(id, ll) {
 }
 function drawMarkers() {
   for (const d of devices) {
-    const cls = `${onlineState(d).live ? 'live' : ''} ${view === 'detail' && d.id === selected ? 'sel' : ''}`;
+    const cls = markerCls(d);
     collRadius[d.id] = d.collision_radius_m;
     if (d.last_lat != null) {
       const ll = [d.last_lat, d.last_lon];
@@ -1214,10 +1231,15 @@ async function openRide(d, id) {
   if (r.ended_at) {
     const { data } = await db.from('rides').select('track').eq('id', id).maybeSingle();
     pts = data?.track || [];
-  } else {   // balade en cours : trace depuis le depart
-    const { data } = await db.from('telemetry').select('lat,lon,speed_kmh,gps_speed_kmh').eq('device_id', d.id).eq('fix', true)
-      .gte('ts', r.started_at).order('ts', { ascending: true }).limit(5000);
-    pts = (data || []).filter((x) => x.lat != null).map((x) => [x.lat, x.lon, x.speed_kmh ?? x.gps_speed_kmh ?? 0]);
+  } else {   // balade en cours : trace depuis le depart (positions chaque seconde, sinon points complets)
+    const pos = await db.from('positions').select('lat,lon,kmh').eq('device_id', d.id)
+      .gte('ts', r.started_at).order('ts', { ascending: true }).limit(20000);
+    pts = (pos.data || []).map((x) => [x.lat, x.lon, x.kmh ?? 0]);
+    if (!pts.length) {
+      const { data } = await db.from('telemetry').select('lat,lon,speed_kmh,gps_speed_kmh').eq('device_id', d.id).eq('fix', true)
+        .gte('ts', r.started_at).order('ts', { ascending: true }).limit(5000);
+      pts = (data || []).filter((x) => x.lat != null).map((x) => [x.lat, x.lon, x.speed_kmh ?? x.gps_speed_kmh ?? 0]);
+    }
   }
   rideSel = { ...r, pts };
   view = 'ride';
@@ -1893,16 +1915,7 @@ function onTelemetry(row) {
   }
   const d = devices.find((x) => x.id === id);
   d.last_seen = row.ts;                                     // affiche le contact tout de suite
-  if (row.fix && row.lat != null) {
-    // Mesure depuis le dernier point retenu : a petite vitesse, les petits pas s'additionnent.
-    const from = headFrom[id];
-    if (!from) headFrom[id] = [row.lat, row.lon];
-    else if (distM(from, [row.lat, row.lon]) >= MIN_MOVE_M) {
-      heading[id] = bearing(from, [row.lat, row.lon]);
-      headFrom[id] = [row.lat, row.lon];
-    }
-    d.last_lat = row.lat; d.last_lon = row.lon;
-  }
+  if (row.fix && row.lat != null) notePosition(d, row.lat, row.lon);
   d.last_can_alive = row.can_alive;
   renderPanel();
   drawMarkers();
@@ -1916,13 +1929,29 @@ function onTelemetry(row) {
 // seconde. On les rejoue a une seconde d'ecart : l'aiguille bouge chaque seconde
 // (quelques secondes apres la realite).
 const liveQueue = {};
+const gpsQueue = {};
 function onLiveBatch(row) {
   const id = row.device_id;
-  if (!devices.some((x) => x.id === id) || !Array.isArray(row.rpm)) return;
-  const q = liveQueue[id] || (liveQueue[id] = []);
-  row.rpm.forEach((r, i) => q.push({ rpm: r, spd: Array.isArray(row.speed) ? row.speed[i] : null }));
-  // Retard trop grand (onglet en arriere-plan, 4G lente) : on saute aux releves recents.
-  if (q.length > 10) q.splice(0, q.length - 6);
+  if (!devices.some((x) => x.id === id)) return;
+  if (Array.isArray(row.rpm)) {
+    const q = liveQueue[id] || (liveQueue[id] = []);
+    row.rpm.forEach((r, i) => q.push({ rpm: r, spd: Array.isArray(row.speed) ? row.speed[i] : null }));
+    // Retard trop grand (onglet en arriere-plan, 4G lente) : on saute aux releves recents.
+    if (q.length > 10) q.splice(0, q.length - 6);
+  }
+  if (Array.isArray(row.gps) && row.gps.length) {
+    // Balade en cours affichee : tout le trace tout de suite (precis, point par point).
+    if (view === 'ride' && id === selected && rideSel && !rideSel.ended_at) {
+      for (const g of row.gps) {
+        rideSel.pts.push([g[0], g[1], g[2] ?? 0]);
+        if (track) track.addLatLng([g[0], g[1]]);
+      }
+    }
+    // Le point sur la carte avance d'une position par seconde.
+    const g = gpsQueue[id] || (gpsQueue[id] = []);
+    g.push(...row.gps);
+    if (g.length > 10) g.splice(0, g.length - 6);
+  }
   const d = devices.find((x) => x.id === id);
   d.last_seen = row.ts;
   d.last_can_alive = true;
@@ -1934,7 +1963,19 @@ function playLive() {
     const t = latest[id] || (latest[id] = {});
     if (smp.rpm != null) t.rpm = smp.rpm;
     if (smp.spd != null) t.speed_kmh = smp.spd;
-    if (id === selected && view !== 'list') setGauge(t);
+    if (id === selected && view === 'detail') setGauge(t);
+  }
+  for (const [id, q] of Object.entries(gpsQueue)) {
+    if (!q.length) continue;
+    const [lat, lon] = q.shift();
+    const d = devices.find((x) => x.id === id);
+    if (!d || lat == null) continue;
+    const turned = notePosition(d, lat, lon);
+    const m = markers[id];
+    if (!m) { drawMarkers(); continue; }
+    m.setLatLng([lat, lon]);
+    if (turned) m.setIcon(markerIcon(d, markerCls(d)));
+    drawCollCircle(id, [lat, lon]);
   }
 }
 // Met a jour seulement le compte-tours et la vitesse (pas tout le panneau).
