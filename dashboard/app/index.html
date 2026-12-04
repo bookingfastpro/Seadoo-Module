@@ -238,6 +238,10 @@
   .jk.live .jk-pulse.b { animation-delay: 1.2s; }
   @keyframes sonar { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(4.2); opacity: 0; } }
   .jk-name { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); white-space: nowrap; font: 700 14px/1 var(--display); letter-spacing: .02em; background: var(--ink); color: var(--foam); padding: 4px 8px 3px; border-radius: 6px; }
+  /* Fleche de direction : tourne autour du point, pointe vers la marche */
+  .jk-arrow { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transition: transform .6s var(--ease); }
+  .jk-arrow::before { content: ''; position: absolute; left: -9px; top: -31px; border-left: 9px solid transparent; border-right: 9px solid transparent; border-bottom: 14px solid var(--ink); filter: drop-shadow(0 2px 3px rgba(14, 42, 59, .3)); }
+  .jk.sel .jk-arrow::before { top: -34px; }
   .jk.approx .jk-dot { background: #fff; border-style: dashed; border-color: var(--amber); }
   /* Fond OpenStreetMap adouci pour laisser ressortir le jet-ski et le trajet */
   .sea-tiles { filter: saturate(.55) contrast(.92) brightness(1.04); }
@@ -461,6 +465,7 @@ if (!cfg) document.body.innerHTML = '<p style="padding:24px">Fichier <code>confi
 const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
 let map, mapCentered = false, markers = {}, approx = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
+let heading = {}, headFrom = {};   // cap de marche (degres) et point de depart de sa mesure
 let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, lastTemp = {}, lastFuel = {}, alertsCache = [];
 let isAdmin = false, catalog = null;
 let me = null, shareRole = {};   // mon compte ; role sur les modules partages avec moi
@@ -803,9 +808,20 @@ function fitFleet() {
 }
 
 // ---------- Carte ----------
+// Cap entre deux points (degres, 0 = nord, sens horaire) et distance en metres.
+function bearing(a, b) {
+  const r = Math.PI / 180, y = Math.sin((b[1] - a[1]) * r) * Math.cos(b[0] * r);
+  const x = Math.cos(a[0] * r) * Math.sin(b[0] * r) - Math.sin(a[0] * r) * Math.cos(b[0] * r) * Math.cos((b[1] - a[1]) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+const distM = (a, b) => map ? map.distance(a, b) : 0;
+// Moins de 8 m entre deux points : le GPS tremble, le cap ne veut rien dire.
+const MIN_MOVE_M = 8;
 function markerIcon(d, cls) {
+  // Fleche seulement moteur allume : a l'arret, l'ancien cap serait trompeur.
+  const h = d.last_can_alive ? heading[d.id] : null;
   return L.divIcon({ className: `jk ${cls}`, iconSize: [0, 0],
-    html: `<span class="jk-pulse"></span><span class="jk-pulse b"></span><span class="jk-dot"></span><span class="jk-name">${esc(d.name)}</span>` });
+    html: `<span class="jk-pulse"></span><span class="jk-pulse b"></span>${h != null ? `<span class="jk-arrow" style="transform:rotate(${Math.round(h)}deg)"></span>` : ''}<span class="jk-dot"></span><span class="jk-name">${esc(d.name)}</span>` });
 }
 function drawCollCircle(id, ll) {
   const r = collRadius[id];
@@ -896,7 +912,7 @@ async function refresh() {
   await Promise.all(devices.map(async (d) => {
     const [r, f, h, b, sg, tp, fu] = await Promise.all([
       db.from('telemetry').select('*').eq('device_id', d.id).order('ts', { ascending: false }).limit(1),
-      db.from('telemetry').select('ts').eq('device_id', d.id).eq('fix', true).order('ts', { ascending: false }).limit(1),
+      db.from('telemetry').select('ts,lat,lon').eq('device_id', d.id).eq('fix', true).order('ts', { ascending: false }).limit(5),
       // Heures moteur : le bus ne les donne que jet-ski reveille, on garde le dernier releve.
       db.from('telemetry').select('ts,engine_hours').eq('device_id', d.id).not('engine_hours', 'is', null).order('ts', { ascending: false }).limit(1),
       db.from('telemetry').select('ts,batt_v').eq('device_id', d.id).not('batt_v', 'is', null).order('ts', { ascending: false }).limit(1),
@@ -907,6 +923,10 @@ async function refresh() {
     ]);
     latest[d.id] = r.data?.[0];
     lastFix[d.id] = f.data?.[0]?.ts;
+    const pts = (f.data || []).filter((x) => x.lat != null).map((x) => [x.lat, x.lon]);
+    const prev = pts.slice(1).find((x) => distM(x, pts[0]) >= MIN_MOVE_M);
+    if (prev) heading[d.id] = bearing(prev, pts[0]);
+    if (pts.length) headFrom[d.id] = pts[0];
     lastHours[d.id] = h.data?.[0];
     lastBatt[d.id] = b.data?.[0];
     lastSignal[d.id] = sg.data?.[0];
@@ -1714,7 +1734,16 @@ function onTelemetry(row) {
   }
   const d = devices.find((x) => x.id === id);
   d.last_seen = row.ts;                                     // affiche le contact tout de suite
-  if (row.fix) { d.last_lat = row.lat; d.last_lon = row.lon; }
+  if (row.fix && row.lat != null) {
+    // Mesure depuis le dernier point retenu : a petite vitesse, les petits pas s'additionnent.
+    const from = headFrom[id];
+    if (!from) headFrom[id] = [row.lat, row.lon];
+    else if (distM(from, [row.lat, row.lon]) >= MIN_MOVE_M) {
+      heading[id] = bearing(from, [row.lat, row.lon]);
+      headFrom[id] = [row.lat, row.lon];
+    }
+    d.last_lat = row.lat; d.last_lon = row.lon;
+  }
   d.last_can_alive = row.can_alive;
   renderPanel();
   drawMarkers();
