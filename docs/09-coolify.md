@@ -57,3 +57,18 @@ Chaque `git push` sur la branche peut redéployer automatiquement (option
     l'arrêt (réveil périodique), 30 s moteur tournant.
 - En sniffer, la carte affiche le nombre de trames CAN vues, le réseau et le GPS.
   Le détail des trames reste sur la carte SD et la page WiFi `NAUTIX-xxxx`.
+
+## 9.5 Installer l'application sur le téléphone (PWA)
+
+Le tableau de bord est une application installable : icône NautiX sur l'écran
+d'accueil, ouverture en plein écran, et ouverture possible sans réseau
+(dernière version connue de la page ; les données, elles, ont besoin du réseau).
+
+- **Android (Chrome)** : ouvrir le tableau de bord, en bas du panneau toucher
+  **Installer** (ou menu ⋮ → Installer l'application).
+- **iPhone (Safari)** : toucher Partager puis **Sur l'écran d'accueil**.
+- **Ordinateur (Chrome / Edge)** : bouton Installer dans le panneau ou icône
+  d'installation dans la barre d'adresse.
+
+L'installation demande que le site soit servi en **HTTPS** (Coolify s'en charge
+avec le domaine configuré).

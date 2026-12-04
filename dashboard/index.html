@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#E9F0EE">
 <title>NautiX — mes jet-skis</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="NautiX">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -159,6 +167,10 @@
   .alerts li { display: grid; grid-template-columns: 1fr auto; gap: 10px; font-size: 14px; padding: 10px 12px; background: #fff; border-radius: 12px; border: 1.5px solid #E2EBE8; }
   .alerts time { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
   .empty-note { color: var(--ink-3); font-size: 14px; }
+  .install { margin-top: 26px; display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: #fff; border: 1.5px solid #E2EBE8; }
+  .install img { border-radius: 12px; display: block; }
+  .install b { display: block; font-weight: 600; }
+  .install small { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
 
   /* ---------- Marqueurs carte ---------- */
   .jk { position: relative; }
@@ -523,9 +535,12 @@ function renderPanel() {
 
     <h2 class="sec">Alertes</h2>
     ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${ago(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
+    ${installBlock()}
   `;
   $('panelBody').scrollTop = keepScroll;
   for (const el of $('panelBody').querySelectorAll('[data-act]')) el.onclick = () => onAction(d, el.dataset.act, el.dataset);
+  const ib = $('installBtn');
+  if (ib) ib.onclick = installApp;
   // L'aiguille part de la valeur affichée précédemment (pas de balayage à chaque rafraîchissement).
   const f = $('panelBody').querySelector('.tach .fill');
   if (f) {
@@ -933,6 +948,39 @@ async function publishCmd(id) {
   if (!mqttClient || !mqttClient.connected) return;
   const r = await db.from('devices').select('start_inhibit,speed_limit,active_interval_s,parked_interval_s,collision_radius_m,mode').eq('id', id).maybeSingle();
   if (r.data) mqttClient.publish('seadoo/' + id + '/cmd', JSON.stringify(r.data), { retain: true, qos: 1 });
+}
+
+// ---------- Application installable (PWA) ----------
+// Android / Chrome / Edge : le navigateur propose l'installation (beforeinstallprompt).
+// iPhone : pas de bouton possible, on explique le geste Partager > Sur l'écran d'accueil.
+let installPrompt = null;
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (devices.length) renderPanel(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; toast('NautiX est installé sur ton écran d’accueil'); if (devices.length) renderPanel(); });
+
+function installBlock() {
+  if (standalone()) return '';
+  if (installPrompt) {
+    return `<div class="install"><img src="/icons/icon-192.png" alt="" width="52" height="52">
+      <div><b>Installer NautiX</b><small>Une icône sur ton écran d’accueil, en plein écran comme une vraie app.</small></div>
+      <button class="btn buoy" id="installBtn">Installer</button></div>`;
+  }
+  if (isIOS()) {
+    return `<div class="install"><img src="/icons/icon-192.png" alt="" width="52" height="52">
+      <div><b>Installer NautiX sur l’iPhone</b><small>Dans Safari, touche Partager puis « Sur l’écran d’accueil ».</small></div></div>`;
+  }
+  return '';
+}
+async function installApp() {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  renderPanel();
+}
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
 
 // ---------- Démarrage ----------
