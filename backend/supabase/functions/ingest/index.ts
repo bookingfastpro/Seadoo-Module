@@ -79,6 +79,30 @@ Deno.serve(async (req) => {
     return new Response("unauthorized", { status: 401 });
   }
 
+  // Mise a jour a distance : le boitier demande un morceau du firmware cible.
+  // Reponse brute (octets), lue par le modem avec +HTTPREAD.
+  const oc = p.ota_chunk as Record<string, unknown> | undefined;
+  if (oc && typeof oc === "object") {
+    const off = num(oc.off), len = num(oc.len);
+    if (!dev.fw_target || !dev.fw_path || oc.v !== dev.fw_target || off === null || len === null ||
+        off < 0 || len < 1 || len > 65536 || off >= (dev.fw_size ?? 0)) {
+      return new Response("no such chunk", { status: 404 });
+    }
+    const end = Math.min(off + len, dev.fw_size) - 1;
+    const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/storage/v1/object/firmware/${dev.fw_path}`, {
+      headers: {
+        authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+        range: `bytes=${off}-${end}`,
+      },
+    });
+    if (!r.ok) return new Response("storage " + r.status, { status: 502 });
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    if (bytes.length !== end - off + 1) return new Response("short read", { status: 502 });
+    await supabase.from("devices").update({ fw_progress: end + 1, last_seen: new Date().toISOString() })
+      .eq("id", dev.id);
+    return new Response(bytes, { headers: { "content-type": "application/octet-stream" } });
+  }
+
   // Assistant de decodage : resume d'une etape terminee (pas un point de suivi).
   const cr = p.capture_result as Record<string, unknown> | undefined;
   if (cr && typeof cr === "object" && typeof cr.step === "string") {
@@ -196,6 +220,15 @@ Deno.serve(async (req) => {
     update.last_lon = lon;
   }
   if (typeof p.sig_ver === "number") update.signals_applied_ver = p.sig_ver;
+  // Version du firmware qui tourne ; mise a jour terminee quand elle atteint la cible.
+  if (typeof p.fw === "string" && /^[0-9a-f]{16}$/.test(p.fw)) {
+    update.fw_version = p.fw;
+    if (p.fw === dev.fw_target) { update.fw_error = null; update.fw_progress = null; }
+  }
+  if (typeof p.ota_error === "string") {
+    update.fw_error = p.ota_error.slice(0, 120);
+    update.fw_progress = null;
+  }
   await supabase.from("devices").update(update).eq("id", dev.id);
 
   // Progression de l'etape en cours (nombre de trames vues jusqu'ici).
@@ -205,11 +238,11 @@ Deno.serve(async (req) => {
       .eq("id", cap.step).eq("device_id", dev.id).in("state", ["recording", "stopping"]);
   }
 
-  return Response.json(await commands(dev, p.sig_ver));
+  return Response.json(await commands(dev, p.sig_ver, p.fw));
 });
 
 // Consignes renvoyees au boitier a chaque contact.
-async function commands(dev: Record<string, any>, sigVer?: unknown) {
+async function commands(dev: Record<string, any>, sigVer?: unknown, fw?: unknown) {
   const out: Record<string, unknown> = {
     start_inhibit: dev.start_inhibit,
     speed_limit: dev.speed_limit,
@@ -223,6 +256,11 @@ async function commands(dev: Record<string, any>, sigVer?: unknown) {
   if (dev.signals && dev.signals_ver > 0 && sigVer !== dev.signals_ver) {
     out.signals = dev.signals;
     out.sig_ver = dev.signals_ver;
+  }
+  // Mise a jour a distance : seulement pour un firmware qui sait la faire (il rapporte fw).
+  if (dev.fw_target && dev.fw_path && dev.fw_size && dev.fw_sum && typeof fw === "string" &&
+      fw !== dev.fw_target) {
+    out.ota = { v: dev.fw_target, size: dev.fw_size, sum: dev.fw_sum };
   }
   // Assistant de decodage ouvert : contact toutes les 5 s et consigne de capture.
   if (dev.decode_active) {

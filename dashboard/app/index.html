@@ -609,6 +609,7 @@ function renderPanel() {
         <div><b>Bridage de vitesse</b><small>Engin sans pilote uniquement</small></div>
         <button class="switch danger" role="switch" aria-checked="${!!d.speed_limit}" data-act="limit" aria-label="Bridage de vitesse"></button>
       </div>
+      ${firmwareCtl(d)}
     </div>
     <button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button>
 
@@ -778,7 +779,7 @@ async function drawSelected() {
 // ---------- Données ----------
 async function refresh() {
   const { data, error } = await db.from('devices')
-    .select('id,name,mode,current_mode,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
+    .select('id,name,mode,current_mode,fw_version,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
     .order('name');
   if (error) { $('panelBody').innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
   devices = data || [];
@@ -801,6 +802,58 @@ async function refresh() {
   await drawSelected();
 }
 
+// ---------- Mise a jour du boitier a distance ----------
+const hexOf = (u8) => [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
+function firmwareCtl(d) {
+  const pending = d.fw_target && d.fw_target !== d.fw_version;
+  let txt;
+  if (!d.fw_version) txt = 'Ancien logiciel : à flasher une fois en USB pour les mises à jour à distance';
+  else if (pending && d.fw_progress) txt = `Téléchargement : ${Math.min(99, Math.round(d.fw_progress / d.fw_size * 100))} %`;
+  else if (pending && d.fw_error) txt = `Échec : ${esc(d.fw_error)}. Nouvel essai au prochain démarrage`;
+  else if (pending) txt = 'Mise à jour envoyée : installée au prochain contact, moteur arrêté';
+  else txt = `Version ${esc(d.fw_version.slice(0, 7))}${d.fw_error ? ` · dernier échec : ${esc(d.fw_error)}` : ''}`;
+  return `<div class="ctl">
+        <div><b>Logiciel du boîtier</b><small class="${pending ? 'pending' : ''}">${txt}</small></div>
+        <button class="btn line" data-act="${pending ? 'fwcancel' : 'fw'}" ${!d.fw_version && !pending ? 'disabled' : ''}>${pending ? 'Annuler' : 'Mettre à jour'}</button>
+      </div>`;
+}
+function pickFile(accept) {
+  return new Promise((resolve) => {
+    const i = document.createElement('input');
+    i.type = 'file';
+    i.accept = accept;
+    i.onchange = () => resolve(i.files[0] || null);
+    i.click();
+  });
+}
+async function updateFirmware(d) {
+  const file = await pickFile('.bin');
+  if (!file) return '';
+  const buf = new Uint8Array(await file.arrayBuffer());
+  // Image ESP32 : octet E9 puis, a 0x20, la description de l'application (magic ABCD5432).
+  const isApp = buf.length > 0x100 && buf[0] === 0xE9 && buf[0x20] === 0x32 && buf[0x21] === 0x54 && buf[0x22] === 0xCD && buf[0x23] === 0xAB;
+  if (!isApp) return 'Ce fichier n’est pas un logiciel de boîtier (prendre firmware.bin)';
+  if (buf.length > 1310720) return 'Fichier trop gros pour le boîtier';
+  const text = new TextDecoder('latin1').decode(buf);
+  // Le logiciel embarque l'identifiant et la cle du boitier : un autre boitier ne pourrait plus se connecter.
+  if (!text.includes(`{"device_id":"${d.id}","key":"`)) return `Ce logiciel n’a pas été compilé pour ${d.name} (identifiant ${d.id} absent)`;
+  if (!text.includes('"ota_chunk"')) return 'Ce logiciel ne sait pas se mettre à jour à distance : refusé, il faudrait ensuite le câble USB';
+  const ver = hexOf(buf.slice(0xB0, 0xB8));
+  if (ver === d.fw_version) return 'Cette version est déjà installée';
+  const ok = await ask({ title: 'Mettre à jour le boîtier ?',
+    text: `${d.name} téléchargera la version ${ver.slice(0, 7)} (${Math.round(buf.length / 1024)} Ko) en 4G à son prochain contact, jamais moteur tournant, puis redémarrera. Compter 2 à 5 minutes.`,
+    ok: 'Envoyer la mise à jour' });
+  if (!ok) return '';
+  const sum = hexOf(new Uint8Array(await crypto.subtle.digest('SHA-256', buf)));
+  const path = `${d.id}/${ver}.bin`;
+  toast('Envoi du fichier…');
+  const up = await db.storage.from('firmware').upload(path, file, { upsert: true, contentType: 'application/octet-stream' });
+  if (up.error) return up.error.message;
+  const { error } = await db.from('devices').update({ fw_target: ver, fw_path: path, fw_size: buf.length, fw_sum: sum,
+    fw_error: null, fw_progress: null, fw_requested_at: new Date().toISOString() }).eq('id', d.id);
+  return error ? error.message : 'Mise à jour envoyée, installée au prochain contact du boîtier';
+}
+
 // ---------- Commandes ----------
 async function onAction(d, act, ds) {
   if (act === 'decode') return openDecode(d);
@@ -813,7 +866,14 @@ async function onAction(d, act, ds) {
     return refresh();
   }
   let msg = '';
-  if (act === 'mode') {
+  if (act === 'fw') {
+    msg = await updateFirmware(d);
+    if (!msg) return;
+  } else if (act === 'fwcancel') {
+    if (!await ask({ title: 'Annuler la mise à jour ?', text: 'Si le téléchargement est en cours, le boîtier l’arrête et garde sa version actuelle.', ok: 'Annuler la mise à jour', danger: true })) return;
+    await db.from('devices').update({ fw_target: d.fw_version, fw_error: null, fw_progress: null }).eq('id', d.id);
+    msg = 'Mise à jour annulée';
+  } else if (act === 'mode') {
     const next = ds.mode;
     if (next === d.mode) return;
     const okd = await ask(next === 'sniffer'

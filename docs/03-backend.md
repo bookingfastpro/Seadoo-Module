@@ -13,7 +13,7 @@ jet-skis). Trois éléments : la base, la fonction `ingest`, le tableau de bord.
    `005_cell_location.sql` (position approximative par l'antenne 4G, via la
    base publique BeaconDB, quand le GPS ne capte pas) et `006_decode_assistant.sql`
    (assistant de décodage du bus CAN, docs/02 section 2.0), `007_leads.sql`
-   (demandes de contact de la page d'accueil) et `008_box_battery.sql` (accu du boîtier).
+   (demandes de contact de la page d'accueil) et `008_box_battery.sql` (accu du boîtier) et `009_ota.sql` (mise à jour du logiciel à distance, stockage privé « firmware »).
    - Pour devenir super-admin : Authentication → Users → copie ton `user id`, puis
      dans le SQL Editor : `insert into public.admins (user_id) values ('TON-UUID');`
    - Le catalogue démarre avec les deux GTX ; un super-admin y ajoute d'autres

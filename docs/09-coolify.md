@@ -84,3 +84,17 @@ L'application installée (PWA) s'ouvre toujours sur `/app/`, la connexion. Les
 demandes envoyées depuis le formulaire arrivent dans la table `leads` de
 Supabase (Table Editor → leads) ; les visiteurs peuvent seulement en ajouter.
 Migration : `backend/supabase/migrations/007_leads.sql`.
+
+## Mettre à jour un boîtier à distance
+
+1. Compiler : `cd firmware && pio run` (avec le `config.h` du boîtier visé : sa clé est
+   dans le logiciel).
+2. Panel → module → **Logiciel du boîtier** → **Mettre à jour** → choisir
+   `firmware/.pio/build/tsim7600/firmware.bin`.
+3. Le panel vérifie que le fichier est bien pour ce boîtier et qu'il saura encore se
+   mettre à jour, puis le dépose dans le stockage privé.
+4. Au contact suivant, moteur arrêté, le boîtier télécharge le logiciel en 4G
+   (~2 min pour 900 Ko), vérifie l'empreinte, l'installe et redémarre. En mode suivi,
+   le contact suivant peut prendre jusqu'à 30 min (veille).
+
+La première version qui sait se mettre à jour s'installe une fois au câble USB.

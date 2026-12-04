@@ -21,6 +21,9 @@
 #include "driver/rtc_io.h"
 #include "driver/twai.h"
 #include "esp_sleep.h"
+#include "esp_ota_ops.h"
+#include "mbedtls/sha256.h"
+#include <Update.h>
 
 #include "config.h"
 #include "profile_types.h"
@@ -771,6 +774,7 @@ static void modemPowerOn() {
   digitalWrite(MODEM_PWRKEY_PIN, HIGH);
   delay(300);
   digitalWrite(MODEM_PWRKEY_PIN, LOW);
+  SerialAT.setRxBufferSize(4096);                // mise a jour a distance : lectures de 2 Ko
   SerialAT.begin(115200, SERIAL_8N1, MODEM_RX_PIN, MODEM_TX_PIN);
 }
 
@@ -801,9 +805,11 @@ static bool modemConnect() {
 }
 
 // POST HTTPS via la pile HTTP(S) integree au SIM7600 (le TLS est fait par le modem).
-static bool httpsPost(const String &body, String &response, int &status) {
+// Envoie la requete ; status et len (taille de la reponse) en retour. L'appelant lit
+// la reponse avec +HTTPREAD puis ferme avec httpEnd().
+static bool httpPostSend(const String &body, int &status, int &len) {
   status = 0;
-  response = "";
+  len = 0;
   modem.sendAT(GF("+HTTPTERM"));
   modem.waitResponse(2000);
   // Contexte TLS 0 : toutes versions TLS, pas de verification du certificat,
@@ -818,43 +824,183 @@ static bool httpsPost(const String &body, String &response, int &status) {
   modem.sendAT(GF("+HTTPINIT"));
   if (modem.waitResponse(10000) != 1) return false;
 
-  bool ok = false;
-  do {
-    modem.sendAT(GF("+HTTPPARA=\"URL\",\""), INGEST_URL, GF("\""));
-    if (modem.waitResponse(5000) != 1) break;
-    modem.sendAT(GF("+HTTPPARA=\"SSLCFG\",0"));
-    modem.waitResponse(5000);
-    modem.sendAT(GF("+HTTPPARA=\"CONTENT\",\"application/json\""));
-    if (modem.waitResponse(5000) != 1) break;
-    modem.sendAT(GF("+HTTPDATA="), body.length(), GF(",10000"));
-    if (modem.waitResponse(10000, GF("DOWNLOAD")) != 1) break;
-    SerialAT.print(body);
-    if (modem.waitResponse(10000) != 1) break;
-    modem.sendAT(GF("+HTTPACTION=1"));
-    if (modem.waitResponse(10000) != 1) break;
-    if (modem.waitResponse(60000, GF("+HTTPACTION: 1,")) != 1) break;
-    status = SerialAT.readStringUntil(',').toInt();
-    int len = SerialAT.readStringUntil('\n').toInt();
-    if (len > 0) {
-      if (len > 1024) len = 1024;
-      modem.sendAT(GF("+HTTPREAD=0,"), len);
-      // Selon la version du modem, l'entete de reponse varie : on lit tout jusqu'au
-      // marqueur de fin puis on isole l'objet JSON.
-      String raw;
-      uint32_t t0 = millis();
-      while (millis() - t0 < 10000 && raw.indexOf("+HTTPREAD: 0") < 0) {
-        while (SerialAT.available()) raw += (char)SerialAT.read();
-        delay(5);
-      }
-      int a = raw.indexOf('{'), b = raw.lastIndexOf('}');
-      if (a >= 0 && b > a) response = raw.substring(a, b + 1);
-    }
-    ok = true;
-  } while (false);
+  modem.sendAT(GF("+HTTPPARA=\"URL\",\""), INGEST_URL, GF("\""));
+  if (modem.waitResponse(5000) != 1) return false;
+  modem.sendAT(GF("+HTTPPARA=\"SSLCFG\",0"));
+  modem.waitResponse(5000);
+  modem.sendAT(GF("+HTTPPARA=\"CONTENT\",\"application/json\""));
+  if (modem.waitResponse(5000) != 1) return false;
+  modem.sendAT(GF("+HTTPDATA="), body.length(), GF(",10000"));
+  if (modem.waitResponse(10000, GF("DOWNLOAD")) != 1) return false;
+  SerialAT.print(body);
+  if (modem.waitResponse(10000) != 1) return false;
+  modem.sendAT(GF("+HTTPACTION=1"));
+  if (modem.waitResponse(10000) != 1) return false;
+  if (modem.waitResponse(60000, GF("+HTTPACTION: 1,")) != 1) return false;
+  status = SerialAT.readStringUntil(',').toInt();
+  len = SerialAT.readStringUntil('\n').toInt();
+  return true;
+}
 
+static void httpEnd() {
   modem.sendAT(GF("+HTTPTERM"));
   modem.waitResponse(2000);
+}
+
+static bool httpsPost(const String &body, String &response, int &status) {
+  response = "";
+  int len = 0;
+  bool ok = httpPostSend(body, status, len);
+  if (ok && len > 0) {
+    if (len > 1024) len = 1024;
+    modem.sendAT(GF("+HTTPREAD=0,"), len);
+    // Selon la version du modem, l'entete de reponse varie : on lit tout jusqu'au
+    // marqueur de fin puis on isole l'objet JSON.
+    String raw;
+    uint32_t t0 = millis();
+    while (millis() - t0 < 10000 && raw.indexOf("+HTTPREAD: 0") < 0) {
+      while (SerialAT.available()) raw += (char)SerialAT.read();
+      delay(5);
+    }
+    int a = raw.indexOf('{'), b = raw.lastIndexOf('}');
+    if (a >= 0 && b > a) response = raw.substring(a, b + 1);
+  }
+  httpEnd();
   return ok;
+}
+
+// ---------- Mise a jour du firmware a distance ----------
+// Version = 16 premiers caracteres de l'empreinte SHA-256 de l'ELF, gravee par esptool
+// dans chaque .bin : le tableau de bord la lit dans le fichier, le boitier dans sa flash.
+static const char *fwVersion() {
+  static char v[17] = "";
+  if (!v[0]) esp_ota_get_app_elf_sha256(v, sizeof(v));
+  return v;
+}
+
+static String otaError;          // dernier echec, envoye au prochain contact
+static String otaTriedV;
+static uint8_t otaTries = 0;
+
+// Lit n octets binaires de la reponse HTTP a partir de off (+HTTPREAD=off,n).
+static int httpReadBinary(uint32_t off, uint32_t n, uint8_t *dst) {
+  while (SerialAT.available()) SerialAT.read();
+  modem.sendAT(GF("+HTTPREAD="), off, ',', n);
+  String line;
+  int count = -1;
+  uint32_t t0 = millis();
+  while (millis() - t0 < 10000 && count < 0) {
+    if (!SerialAT.available()) { delay(1); continue; }
+    char c = SerialAT.read();
+    if (c != '\n') { if (line.length() < 64) line += c; continue; }
+    line.trim();
+    // « +HTTPREAD: 2048 » ou « +HTTPREAD: DATA,2048 » selon la version du modem.
+    if (line.startsWith("+HTTPREAD:")) {
+      int p = max(line.lastIndexOf(','), line.indexOf(':'));
+      int v = line.substring(p + 1).toInt();
+      if (v > 0) count = v;
+    } else if (line == "ERROR") {
+      Serial.printf("# HTTPREAD %lu,%lu : ERROR\n", (unsigned long)off, (unsigned long)n);
+      return -1;
+    }
+    line = "";
+  }
+  if (count <= 0 || (uint32_t)count > n) {
+    Serial.printf("# HTTPREAD %lu,%lu : pas de donnees (%d)\n", (unsigned long)off, (unsigned long)n, count);
+    return -1;
+  }
+  int got = 0;
+  t0 = millis();
+  while (got < count && millis() - t0 < 10000) {
+    int a = SerialAT.available();
+    if (a <= 0) { delay(1); continue; }
+    got += SerialAT.readBytes(dst + got, min(a, count - got));
+  }
+  modem.waitResponse(3000, GF("+HTTPREAD: 0"));
+  if (got != count) Serial.printf("# HTTPREAD %lu : %d/%d octets\n", (unsigned long)off, got, count);
+  return got == count ? got : -1;
+}
+
+// Demande un morceau du firmware cible a la fonction ingest.
+static bool otaFetchChunk(const char *v, uint32_t off, uint32_t len, uint8_t *dst) {
+  String body = String("{\"device_id\":\"" DEVICE_ID "\",\"key\":\"" DEVICE_KEY "\",\"ota_chunk\":{\"v\":\"") +
+                v + "\",\"off\":" + String(off) + ",\"len\":" + String(len) + "}}";
+  int status = 0, rlen = 0;
+  bool ok = httpPostSend(body, status, rlen) && status == 200 && rlen == (int)len;
+  uint32_t got = 0;
+  while (ok && got < len) {
+    int n = httpReadBinary(got, min(len - got, (uint32_t)1024), dst + got);
+    if (n <= 0) ok = false;
+    else got += n;
+  }
+  httpEnd();
+  if (!ok) Serial.printf("# Mise a jour : morceau %lu en echec (HTTP %d, %d octets)\n", (unsigned long)off, status, rlen);
+  return ok && got == len;
+}
+
+static void runOta(const char *v, uint32_t size, const char *sum) {
+  Serial.printf("# Mise a jour : telechargement de %s (%lu octets)\n", v, (unsigned long)size);
+  uint32_t chunk = 32768;
+  uint8_t *buf = (uint8_t *)malloc(chunk);
+  if (!buf) { chunk = 8192; buf = (uint8_t *)malloc(chunk); }
+  if (!buf) { otaError = "memoire insuffisante"; return; }
+  if (!Update.begin(size)) { free(buf); otaError = "place insuffisante en flash"; return; }
+  mbedtls_sha256_context sh;
+  mbedtls_sha256_init(&sh);
+  mbedtls_sha256_starts_ret(&sh, 0);
+  uint32_t off = 0, t0 = millis();
+  bool ok = true;
+  while (off < size) {
+    uint32_t n = min(chunk, size - off);
+    bool got = false;
+    for (int t = 0; t < 3 && !got; t++) got = otaFetchChunk(v, off, n, buf);
+    if (!got) { otaError = "telechargement interrompu a " + String(off * 100 / size) + " %"; ok = false; break; }
+    mbedtls_sha256_update_ret(&sh, buf, n);
+    if (Update.write(buf, n) != n) { otaError = "ecriture en flash"; ok = false; break; }
+    off += n;
+    Serial.printf("# Mise a jour : %lu %%\n", (unsigned long)(off * 100 / size));
+  }
+  free(buf);
+  uint8_t h[32];
+  mbedtls_sha256_finish_ret(&sh, h);
+  mbedtls_sha256_free(&sh);
+  if (ok) {
+    char hex[65];
+    for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", h[i]);
+    if (strcasecmp(hex, sum) != 0) { otaError = "fichier corrompu (empreinte)"; ok = false; }
+  }
+  if (!ok) {
+    Update.abort();
+    Serial.printf("# Mise a jour : ECHEC (%s)\n", otaError.c_str());
+    return;
+  }
+  if (!Update.end(true)) {
+    otaError = String("image refusee (") + Update.errorString() + ")";
+    Serial.printf("# Mise a jour : ECHEC (%s)\n", otaError.c_str());
+    return;
+  }
+  Serial.printf("# Mise a jour installee en %lu s, redemarrage\n", (unsigned long)((millis() - t0) / 1000));
+  Serial.flush();
+  delay(500);
+  ESP.restart();
+}
+
+static String capStep;                       // etape en cours ("" = aucune)
+
+// Consigne de mise a jour dans la reponse serveur : {"ota":{"v":"...","size":N,"sum":"sha256"}}
+static void handleOta(JsonDocument &r) {
+  const char *v = r["ota"]["v"] | "";
+  uint32_t size = r["ota"]["size"] | 0;
+  const char *sum = r["ota"]["sum"] | "";
+  if (!v[0]) { otaError = ""; return; }           // rien a faire : l'erreur a ete transmise
+  if (strcmp(v, fwVersion()) == 0 || size < 1024 || strlen(sum) != 64) return;
+  if (engineRunning()) return;                    // jamais moteur tournant : on attendra l'arret
+  if (capStep.length()) return;                   // ni pendant une etape de decodage
+  if (otaTriedV != v) { otaTriedV = v; otaTries = 0; }
+  if (otaTries >= 3) return;                      // 3 essais par demarrage, puis on attend
+  otaTries++;
+  otaError = "";
+  runOta(v, size, sum);
 }
 
 static float readBatteryVolts() {
@@ -941,6 +1087,7 @@ static void handleServerResponse(const String &response) {
   prefs.putBool("inhibit_w", inhibitWanted);
   applyInhibit();
   applySignalsFromServer(doc);
+  handleOta(doc);
   applyModeFromServer(doc["mode"] | "");
 }
 
@@ -1018,6 +1165,8 @@ static void addCellLocation(JsonDocument &doc, bool gpsFix) {
 // Etat du boitier ajoute a chaque envoi (tableau de bord : 4G, GPS, bus CAN).
 static void addStatus(JsonDocument &doc) {
   doc["uptime_s"] = millis() / 1000;
+  doc["fw"] = fwVersion();
+  if (otaError.length()) doc["ota_error"] = otaError;
   // Accu 18650 du boitier : c'est lui qui le fait vivre contact coupe. Avec l'USB ou le
   // jet-ski branche, la mesure inclut la tension de charge.
   doc["box_batt_v"] = serialized(String(boardVolts(BOARD_BAT_ADC), 2));
@@ -1169,7 +1318,6 @@ static void goToSleep() {
 static volatile bool snifFix = false;
 static volatile float snifLat = 0, snifLon = 0;
 
-static String capStep;                       // etape en cours ("" = aucune)
 static uint32_t heartbeatS = SNIFFER_HEARTBEAT_S;   // 5 s pendant l'assistant de decodage
 
 // Envoie le resume de l'etape terminee. Format compact, un tableau par identifiant :
@@ -1324,6 +1472,7 @@ static void snifferHeartbeat() {
   if (deserializeJson(r, response)) return;
   applySignalsFromServer(r);
   handleCapture(r);
+  handleOta(r);
   applyModeFromServer(r["mode"] | "");
 }
 
@@ -1387,6 +1536,7 @@ void setup() {
   delay(200);
   Serial.printf("\nBoitier [%s] - %s %s %s (profil : %s)\n", DEVICE_ID, VEHICLE_MAKE, VEHICLE_MODEL,
                 VEHICLE_YEAR, PROFILE_NAME);
+  Serial.printf("Logiciel : version %s\n", fwVersion());
 
   prefs.begin("seadoo", false);
   inhibitWanted = prefs.getBool("inhibit_w", false);
