@@ -145,3 +145,27 @@ de bridage du calculateur (docs/08). Ce jour-là, le boîtier l'appliquera lui-m
 
 Les points de départ sont rangés au même endroit (**Zones et départs**) : cercles
 bleus sur la carte, stockés dans `zones` avec `kind = 'home'` (migration 022).
+
+## Voyants et défauts moteur
+
+BRP ne publie pas ses trames de voyants : le boîtier **apprend l'état normal** du bus
+puis signale ce qui en sort (migration 023).
+
+1. **Apprentissage** : pendant les 5 premières minutes moteur tournant (régime > 400
+   tr/min), le boîtier note, pour chaque identifiant et chaque octet, les bits déjà vus
+   à 1 et ceux toujours à 1. Compteurs et sommes de contrôle, qui bougent tout le
+   temps, sont ignorés d'office. L'état appris est gardé en mémoire (NVS).
+2. **Surveillance** : ensuite, un bit qui sort de l'état normal, même un instant, est un
+   écart (identifiant, octet, valeur, bits). Une trame jamais vue en marche normale est
+   signalée aussi (« trame inconnue »). Retour à la normale après 3 s.
+3. **Identification** : le super-admin voit les écarts dans **État du boîtier →
+   Signaux inhabituels du bus** et les **nomme** (« Surchauffe »...) au moment où le
+   voyant s'allume au tableau de bord. Le nom vaut pour le modèle du module.
+4. **Client** : un écart nommé allume la ligne **Voyants** (section Moteur) et envoie
+   une alerte (si « Prévenir le client » est coché).
+
+À faire après un changement de véhicule, ou si l'apprentissage a eu lieu avec un voyant
+allumé : **Réapprendre l'état normal** (même écran).
+
+Côté serveur : `devices.watch_epoch` / `watch_pct` / `flags_active`, tables `can_flags`
+(voyants nommés) et `can_events` (écarts reçus, super-admin seulement).

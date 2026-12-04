@@ -171,6 +171,10 @@ Deno.serve(async (req) => {
       await supabase.from("live_batches").delete().lt("ts", new Date(Date.now() - 600000).toISOString());
     }
   }
+  // Voyants : ecarts a l'etat normal du bus signales par le boitier
+  // [age ms, identifiant, octet, valeur, bits ecartes, 1 = apparition / 0 = retour normal].
+  await handleCanEvents(dev, p, nowMs);
+
   // Envoi « direct seul » : pas de point d'historique, juste le contact et les consignes.
   if (p.live_only === true) {
     await supabase.from("devices").update({ last_seen: new Date().toISOString(), last_can_alive: true })
@@ -368,6 +372,42 @@ async function zonesForBox(ownerId: string | null) {
   return { v: (await sha256Hex(JSON.stringify(list))).slice(0, 12), list };
 }
 
+async function handleCanEvents(dev: Record<string, any>, p: Record<string, unknown>, nowMs: number) {
+  const patch: Record<string, unknown> = {};
+  const pct = num(p.watch_pct);
+  if (pct !== null && pct !== dev.watch_pct) patch.watch_pct = pct;
+  let active: string[] = Array.isArray(dev.flags_active) ? [...dev.flags_active] : [];
+  // Moteur arrete (point complet) : plus aucun voyant allume.
+  if (p.live_only !== true && p.can_alive === false && active.length) active = [];
+  const evs = Array.isArray(p.can_ev) ? (p.can_ev as unknown[]).slice(-64) : [];
+  if (evs.length) {
+    const { data: flags } = await supabase.from("can_flags").select("id,vehicle_model_id,can_id,byte,mask,name,notify");
+    const known = (flags ?? []).filter((f) => !f.vehicle_model_id || f.vehicle_model_id === dev.vehicle_model_id);
+    const rows: Record<string, unknown>[] = [];
+    for (const e of evs) {
+      if (!Array.isArray(e) || e.length < 6) continue;
+      const [age, id, byte, val, bits, on] = e.map((v) => num(v));
+      if (age === null || id === null || byte === null || val === null || bits === null || on === null) continue;
+      const ts = new Date(nowMs - Math.max(0, Math.min(age, 600000))).toISOString();
+      const f = known.find((k) => k.can_id === id && k.byte === byte && (!k.mask || (k.mask & bits)));
+      rows.push({ device_id: dev.id, ts, can_id: id, byte, val, dev: bits, is_on: on === 1, flag_id: f?.id ?? null });
+      if (!f) continue;
+      if (on === 1 && !active.includes(f.name)) {
+        active.push(f.name);
+        if (f.notify) {
+          await supabase.from("alerts").insert({ device_id: dev.id, ts, kind: "engine_flag",
+            message: `Voyant « ${f.name} » allumé sur ${dev.name}` });
+        }
+      } else if (on === 0) {
+        active = active.filter((n) => n !== f.name);
+      }
+    }
+    if (rows.length) await supabase.from("can_events").insert(rows);
+  }
+  if (JSON.stringify(active) !== JSON.stringify(dev.flags_active ?? [])) patch.flags_active = active;
+  if (Object.keys(patch).length) await supabase.from("devices").update(patch).eq("id", dev.id);
+}
+
 async function commands(dev: Record<string, any>, sigVer?: unknown, fw?: unknown, zonesV?: unknown) {
   const out: Record<string, unknown> = {
     start_inhibit: dev.start_inhibit,
@@ -379,6 +419,8 @@ async function commands(dev: Record<string, any>, sigVer?: unknown, fw?: unknown
     sleep_mode: dev.sleep_mode ?? (dev.power_save ? "deep" : "connected"),
     power_save: (dev.sleep_mode ?? (dev.power_save ? "deep" : "connected")) === "deep",
     mode: dev.mode ?? "tracker",
+    // Voyants : changer d'epoque = le boitier reapprend l'etat normal du bus.
+    watch_ep: dev.watch_epoch ?? 1,
   };
   // Decodage CAN choisi dans le tableau de bord : envoye tant que le boitier n'a
   // pas confirme cette version.

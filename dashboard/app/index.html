@@ -185,6 +185,17 @@
   .gauge-row svg { width: 20px; height: 20px; color: var(--ink-2); }
   .gauge-row .lbl { font-weight: 500; }
   .gauge-row .num { font-size: 24px; font-weight: 700; }
+  .gauge-row .flags { font-size: 15px; font-weight: 700; text-align: right; }
+  .gauge-row .flags.ok { color: #1F7A55; }
+  .gauge-row .flags.bad { color: var(--port); }
+  .gauge-row .flags.muted { color: var(--ink-3); font-weight: 500; }
+  .flag-admin { display: grid; gap: 8px; margin-top: 12px; }
+  .flag-admin h4 { margin: 4px 0 0; font-size: 14px; }
+  .flag-admin p { margin: 0; color: var(--ink-2); font-size: 13px; }
+  .flag-ev { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; padding: 8px 10px; border: 1.5px solid #E2EBE8; border-radius: 10px; background: #fff; font-size: 13px; }
+  .flag-ev b { font-weight: 600; }
+  .flag-ev small { display: block; color: var(--ink-3); }
+  .flag-ev .btn { min-height: 32px; padding: 0 10px; font-size: 13px; }
   .fuel-bar { grid-column: 2 / 4; height: 8px; border-radius: 99px; background: #DCE6E3; overflow: hidden; margin-top: -6px; }
   .fuel-bar i { display: block; height: 100%; background: var(--ink); border-radius: 99px; transition: width 1s var(--ease); }
   .fuel-bar i.low { background: var(--port); }
@@ -628,6 +639,7 @@ const ICON = {
   route: '<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/>',
   speed: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
   home: '<path d="M4 21V10l8-6 8 6v11"/><path d="M9 21v-6h6v6"/>',
+  warn: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
   power: '<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
   radar: '<circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
@@ -808,6 +820,7 @@ function renderPanel() {
         <div class="fuel-bar"><i class="${fuel != null && fuel < 15 ? 'low' : ''}" style="width:${fuel == null ? 0 : Math.min(100, Math.max(0, fuel))}%"></i></div></div>
       <div class="gauge-row">${svg('clock')}<span class="lbl">Heures moteur</span><span class="num"${hours && t.engine_hours == null ? ` title="Relevé ${ago(hours.ts)}"` : ''}>${hours == null ? '—' : fmt(hours.engine_hours, 1) + ' h'}</span></div>
       <div class="gauge-row">${svg('temp')}<span class="lbl">Température moteur</span><span class="num"${temp && t.coolant_c == null ? ` title="Relevé ${ago(temp.ts)}"` : ''}>${temp == null ? '—' : fmt(temp.coolant_c) + ' °C'}</span></div>
+      ${flagsRow(d)}
       <div class="gauge-row">${svg('batt')}<span class="lbl">Batterie</span><span class="num"${batt && t.batt_v == null ? ` title="Relevé ${ago(batt.ts)}"` : ''}>${batt == null ? '—' : fmt(batt.batt_v, 1) + ' V'}</span></div>
     </div>
 
@@ -830,7 +843,7 @@ function renderPanel() {
 
     ${isAdmin ? `<details class="more health-more"${healthOpen ? ' open' : ''}>
       <summary>${svg('box')}État du boîtier<small>${on.label}</small></summary>
-      <div class="health-in">${healthTiles(d, t, lastFix[d.id])}</div>
+      <div class="health-in">${healthTiles(d, t, lastFix[d.id])}${flagAdmin(d)}</div>
     </details>` : ''}
 
     ${owner ? '<button class="btn quiet release" data-act="release">Retirer ce module de mon compte</button>'
@@ -848,7 +861,11 @@ function renderPanel() {
   const more = $('panelBody').querySelector('details.more:not(.health-more)');
   if (more) more.ontoggle = () => { moreOpen = more.open; };
   const hm = $('panelBody').querySelector('details.health-more');
-  if (hm) hm.ontoggle = () => { healthOpen = hm.open; };
+  if (hm) hm.ontoggle = () => { healthOpen = hm.open; if (hm.open) loadFlagEvents(d.id); };
+  if (healthOpen && isAdmin && Date.now() - (flagEvAt[d.id] || 0) > 15000) loadFlagEvents(d.id);
+  for (const b of $('panelBody').querySelectorAll('[data-fname]')) b.onclick = () => nameFlag(d, flagEv[d.id][Number(b.dataset.fname)]);
+  const rl = $('panelBody').querySelector('[data-relearn]');
+  if (rl) rl.onclick = () => relearnFlags(d);
   const ib = $('installBtn');
   if (ib) ib.onclick = installApp;
   // L'aiguille part de la valeur affichée précédemment (pas de balayage à chaque rafraîchissement).
@@ -1657,6 +1674,76 @@ async function editZone(id) {
   if (view === 'zones') renderPanel();
 }
 
+// ---------- Voyants et defauts moteur ----------
+// Le boitier apprend l'etat normal du bus puis signale les ecarts ; le super-admin les
+// nomme ici. Un ecart nomme = un voyant (affiche au client, avec alerte).
+const flagEv = {}, flagEvAt = {};
+let flagNames = [];
+function flagsRow(d) {
+  const on = Array.isArray(d.flags_active) ? d.flags_active : [];
+  const learnt = (d.watch_pct ?? 0) >= 100;
+  const txt = on.length ? on.map(esc).join(', ')
+    : learnt ? 'Aucun'
+    : d.watch_pct != null ? `Apprentissage ${d.watch_pct} %` : '—';
+  const cls = on.length ? 'bad' : learnt ? 'ok' : 'muted';
+  const tip = learnt ? '' : ' title="Le boîtier apprend l’état normal du jet-ski : 5 minutes moteur tournant"';
+  return `<div class="gauge-row">${svg('warn')}<span class="lbl">Voyants</span><span class="flags ${cls}"${tip}>${txt}</span></div>`;
+}
+function flagLabel(e) {
+  const f = flagNames.find((x) => x.id === e.flag_id);
+  if (f) return esc(f.name);
+  const id = '0x' + Number(e.can_id).toString(16).toUpperCase();
+  return e.byte === 255 ? `Trame ${id} inconnue` : `${id} · octet ${e.byte} = 0x${Number(e.val).toString(16).toUpperCase().padStart(2, '0')}`;
+}
+function flagAdmin(d) {
+  if (!isAdmin) return '';
+  const evs = flagEv[d.id];
+  const rows = (evs || []).map((e, i) => `<div class="flag-ev"><span><b>${flagLabel(e)}</b>
+      <small>${e.is_on ? 'apparu' : 'revenu à la normale'} ${liveAgo(e.ts)}${e.byte !== 255 ? ` · bits 0x${Number(e.dev).toString(16).toUpperCase()}` : ''}</small></span>
+      ${e.is_on && !e.flag_id ? `<button class="btn line" data-fname="${i}">Nommer</button>` : ''}</div>`).join('');
+  return `<div class="flag-admin"><h4>Signaux inhabituels du bus</h4>
+    <p>${(d.watch_pct ?? 0) >= 100 ? 'État normal appris : chaque écart s’affiche ici. Nomme ceux que tu reconnais (voyant allumé au tableau de bord).'
+      : `Le boîtier apprend l’état normal (${d.watch_pct ?? 0} %) : 5 minutes moteur tournant, sans défaut.`}</p>
+    ${evs == null ? '<p>Chargement…</p>' : rows || '<p>Aucun écart pour l’instant.</p>'}
+    <button class="btn quiet" data-relearn style="justify-self:start">Réapprendre l’état normal</button></div>`;
+}
+async function loadFlagEvents(id) {
+  flagEvAt[id] = Date.now();
+  const [ev, fl] = await Promise.all([
+    db.from('can_events').select('ts,can_id,byte,val,dev,is_on,flag_id').eq('device_id', id).order('ts', { ascending: false }).limit(20),
+    db.from('can_flags').select('id,name,can_id,byte,mask,notify,vehicle_model_id'),
+  ]);
+  flagEv[id] = ev.data || [];
+  flagNames = fl.data || [];
+  if (id === selected && view === 'detail') renderPanel();
+}
+async function nameFlag(d, e) {
+  if (!e) return;
+  let saved = false;
+  await formDialog(`<h3 id="dlgT">Nommer ce signal</h3>
+    <p>${flagLabel(e)}. Donne le nom du voyant qui s’allume au tableau de bord à ce moment-là. Il vaudra pour les ${esc([d.vehicle_make, d.vehicle_model, d.vehicle_year].filter(Boolean).join(' ') || 'modules de ce modèle')}.</p>
+    <label class="field">Nom du voyant<input class="input" id="fN" maxlength="40" required placeholder="ex. Surchauffe moteur" autocomplete="off"></label>
+    <label style="display:flex;gap:10px;align-items:center;font-size:14px"><input type="checkbox" id="fA" checked style="width:18px;height:18px;accent-color:var(--lagoon)"> Prévenir le client par une alerte</label>`,
+  'Enregistrer', async () => {
+    const name = $('fN').value.trim();
+    if (!name) return 'Donne un nom';
+    const { error } = await db.from('can_flags').insert({ vehicle_model_id: d.vehicle_model_id || null, can_id: e.can_id, byte: e.byte,
+      mask: e.byte === 255 ? 0 : e.dev, name, notify: $('fA').checked });
+    if (error) return error.message;
+    saved = true;
+    return true;
+  });
+  if (!saved) return;
+  toast('Voyant enregistré : il sera reconnu dès sa prochaine apparition');
+  loadFlagEvents(d.id);
+}
+async function relearnFlags(d) {
+  if (!await ask({ title: 'Réapprendre l’état normal ?', text: `${d.name} oubliera ce qu’il a appris et réapprendra pendant 5 minutes moteur tournant. À faire après un changement de véhicule ou si l’apprentissage a eu lieu avec un voyant allumé.`, ok: 'Réapprendre' })) return;
+  const { error } = await db.from('devices').update({ watch_epoch: (d.watch_epoch || 1) + 1, watch_pct: 0 }).eq('id', d.id);
+  toast(error ? error.message : 'Apprentissage relancé au prochain contact du boîtier');
+  refresh();
+}
+
 // ---------- Bouton de commande ----------
 // Bouton compact : icone + nom, vert si actif (orange : changement pas encore applique).
 const qcmd = (act, icon, title, active, pending, tip) =>
@@ -2202,7 +2289,7 @@ function refreshNow() {
 }
 
 // Fiche d'un module relue apres un contact (dernier contact, mode, position…).
-const DEV_COLS = 'id,owner_id,name,serial,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,collision_radius_m';
+const DEV_COLS = 'id,owner_id,name,serial,watch_epoch,watch_pct,flags_active,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,collision_radius_m';
 async function reloadDevice(id) {
   const { data } = await db.from('devices').select(DEV_COLS).eq('id', id).maybeSingle();
   if (!data) return;

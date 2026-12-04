@@ -408,6 +408,152 @@ static void decodeFrame(const twai_message_t &m) {
   }
 }
 
+// ---------- Voyants et defauts : etat normal appris, ecarts signales ----------
+// Personne ne publie les trames de voyants BRP. Le boitier apprend donc l'etat normal du
+// bus : pendant les 5 premieres minutes moteur tournant, il note pour chaque identifiant
+// et chaque octet les bits deja vus a 1 (OU) et toujours a 1 (ET). Ensuite, un bit qui
+// sort de cet etat normal (meme un instant) est un ecart : il est signale au serveur
+// (identifiant, octet, valeur). Les compteurs et sommes de controle, qui bougent tout le
+// temps pendant l'apprentissage, sont ignores d'office. Un identifiant jamais vu en marche
+// normale (trame qui n'apparait qu'en cas de defaut) est signale aussi (octet 255).
+// Le super-admin nomme ensuite les ecarts dans le panel (« Surchauffe »...).
+#define W_MAX 48
+#define W_LEARN_MS (5UL * 60UL * 1000UL)
+#define W_EV_MAX 32
+struct WId { uint32_t id; uint8_t dlc, bOr[8], bAnd[8]; };
+struct WStore { uint32_t magic; int32_t epoch; uint32_t learnMs; uint8_t done, n; WId ids[W_MAX]; };
+struct WAct { uint32_t id, lastMs; uint8_t byte, val, dev; };   // ecart en cours
+struct WEv { uint32_t ms, id; uint8_t byte, val, dev, on; };    // a envoyer au serveur
+static WStore ws;
+static WAct wAct[W_EV_MAX];
+static WEv wEv[W_EV_MAX];
+static int wActN = 0, wEvN = 0;
+static volatile bool wEngine = false;         // moteur tournant, mis a jour chaque seconde (regime)
+static portMUX_TYPE wMux = portMUX_INITIALIZER_UNLOCKED;
+#define W_MAGIC 0x4E585731
+
+static void wPush(uint32_t id, uint8_t b, uint8_t val, uint8_t dev, bool on) {
+  if (wEvN == W_EV_MAX) { memmove(wEv, wEv + 1, (W_EV_MAX - 1) * sizeof(WEv)); wEvN--; }
+  wEv[wEvN++] = {millis(), id, b, val, dev, (uint8_t)on};
+}
+static int wActFind(uint32_t id, uint8_t b) {
+  for (int i = 0; i < wActN; i++) if (wAct[i].id == id && wAct[i].byte == b) return i;
+  return -1;
+}
+static void wActSeen(uint32_t id, uint8_t b, uint8_t val, uint8_t dev) {
+  int a = wActFind(id, b);
+  if (a >= 0) { wAct[a].lastMs = millis(); wAct[a].val = val; wAct[a].dev |= dev; return; }
+  if (wActN == W_EV_MAX) return;
+  wAct[wActN++] = {id, millis(), b, val, dev};
+  wPush(id, b, val, dev, true);
+}
+
+static void watchFrame(const twai_message_t &m) {
+  if (!wEngine || m.extd) return;
+  portENTER_CRITICAL(&wMux);
+  int i = -1;
+  for (int k = 0; k < ws.n; k++) if (ws.ids[k].id == m.identifier) { i = k; break; }
+  int dlc = min((int)m.data_length_code, 8);
+  if (!ws.done) {
+    if (i < 0 && ws.n < W_MAX) {
+      i = ws.n++;
+      ws.ids[i].id = m.identifier;
+      ws.ids[i].dlc = dlc;
+      memset(ws.ids[i].bOr, 0x00, 8);
+      memset(ws.ids[i].bAnd, 0xFF, 8);
+    }
+    if (i >= 0) for (int b = 0; b < dlc; b++) { ws.ids[i].bOr[b] |= m.data[b]; ws.ids[i].bAnd[b] &= m.data[b]; }
+  } else if (i < 0) {
+    wActSeen(m.identifier, 255, 0, 0);          // identifiant inconnu en marche normale
+  } else {
+    WId &w = ws.ids[i];
+    for (int b = 0; b < dlc; b++) {
+      uint8_t d = m.data[b];
+      uint8_t dev = (d & ~w.bOr[b]) | (~d & w.bAnd[b]);
+      if (dev) wActSeen(m.identifier, b, d, dev);
+    }
+  }
+  portEXIT_CRITICAL(&wMux);
+}
+
+// Chaque tour de boucle : fin d'apprentissage, ecarts disparus depuis 3 s.
+static void watchTick() {
+  static uint32_t last = 0;
+  uint32_t now = millis();
+  uint32_t dt = last ? min(now - last, (uint32_t)2000) : 0;
+  last = now;
+  bool save = false;
+  portENTER_CRITICAL(&wMux);
+  if (!wEngine) {
+    wActN = 0;                                  // moteur arrete : on repart de zero
+  } else if (!ws.done) {
+    ws.learnMs += dt;
+    if (ws.learnMs >= W_LEARN_MS && ws.n) { ws.done = 1; save = true; }
+  } else {
+    for (int a = 0; a < wActN;) {
+      if (now - wAct[a].lastMs > 3000) {
+        wPush(wAct[a].id, wAct[a].byte, wAct[a].val, wAct[a].dev, false);
+        wAct[a] = wAct[--wActN];
+      } else a++;
+    }
+  }
+  portEXIT_CRITICAL(&wMux);
+  if (save) {
+    prefs.putBytes("watch", &ws, sizeof(ws));
+    Serial.printf("# Etat normal du bus appris : %u identifiants surveilles\n", ws.n);
+  }
+}
+
+static void watchReset(int32_t epoch) {
+  portENTER_CRITICAL(&wMux);
+  memset(&ws, 0, sizeof(ws));
+  ws.magic = W_MAGIC;
+  ws.epoch = epoch;
+  wActN = 0;
+  wEvN = 0;
+  portEXIT_CRITICAL(&wMux);
+  prefs.putBytes("watch", &ws, sizeof(ws));
+  Serial.printf("# Voyants : apprentissage de l'etat normal (re)commence (epoque %ld)\n", (long)epoch);
+}
+
+static void loadWatch() {
+  if (prefs.getBytesLength("watch") == sizeof(ws)) prefs.getBytes("watch", &ws, sizeof(ws));
+  if (ws.magic != W_MAGIC) { memset(&ws, 0, sizeof(ws)); ws.magic = W_MAGIC; }
+  Serial.printf("Voyants : %s (%u identifiants)\n", ws.done ? "etat normal appris" : "apprentissage en cours", ws.n);
+}
+
+// Ajoute au message l'etat de l'apprentissage et les ecarts en attente (et vide la file).
+static void addWatch(JsonDocument &doc) {
+  WEv ev[W_EV_MAX];
+  int n;
+  portENTER_CRITICAL(&wMux);
+  n = wEvN;
+  memcpy(ev, wEv, n * sizeof(WEv));
+  wEvN = 0;
+  doc["watch_ep"] = ws.epoch;
+  doc["watch_pct"] = ws.done ? 100 : (int)(ws.learnMs * 100UL / W_LEARN_MS);
+  portEXIT_CRITICAL(&wMux);
+  if (!n) return;
+  uint32_t now = millis();
+  JsonArray a = doc["can_ev"].to<JsonArray>();
+  for (int i = 0; i < n; i++) {
+    JsonArray e = a.add<JsonArray>();
+    e.add(now - ev[i].ms);
+    e.add(ev[i].id);
+    e.add(ev[i].byte);
+    e.add(ev[i].val);
+    e.add(ev[i].dev);
+    e.add(ev[i].on);
+  }
+}
+
+// Reponse serveur : « watch_ep » change = reapprendre l'etat normal (demande du panel).
+static void applyWatchFromServer(JsonDocument &r) {
+  if (!r["watch_ep"].is<int>()) return;
+  int32_t ep = r["watch_ep"].as<int>();
+  if (ep != ws.epoch) watchReset(ep);
+}
+
 // Vide la file de reception. Renvoie le nombre de trames lues.
 static int pollCan(File *log = nullptr) {
   twai_message_t m;
@@ -418,6 +564,7 @@ static int pollCan(File *log = nullptr) {
     lastCanMs = millis() | 1;
     if (m.rtr) continue;
     decodeFrame(m);
+    watchFrame(m);
     if (capRecording) capAdd(m);
     if (serActive) {
       portENTER_CRITICAL(&capMux);
@@ -1312,6 +1459,7 @@ static void handleServerResponse(const String &response) {
   applyInhibit();
   applySignalsFromServer(doc);
   applyZonesFromServer(doc);
+  applyWatchFromServer(doc);
   handleOta(doc);
   applyModeFromServer(doc["mode"] | "");
 }
@@ -1418,10 +1566,12 @@ static void liveTask(void *) {
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(1000));
     pollCan();                                   // garde le bus a jour pendant les envois 4G
-    if (!canAlive()) continue;
+    if (!canAlive()) { wEngine = false; continue; }
     int ir = signalIndex("rpm"), is = signalIndex("speed_kmh");
     float rpm, spd;
-    if (ir < 0 || !signalFresh(ir, rpm)) continue;
+    if (ir < 0) { wEngine = true; continue; }       // regime pas decode : bus actif = moteur
+    if (!signalFresh(ir, rpm)) { wEngine = false; continue; }
+    wEngine = rpm > 400;
     bool hasSpd = is >= 0 && signalFresh(is, spd);
     portENTER_CRITICAL(&liveMux);
     if (liveN == LIVE_MAX) {                     // plein (4G coupee) : on garde les plus recents
@@ -1569,6 +1719,7 @@ static void buildReportBody(String &body, bool fix, float lat, float lon, float 
   doc["zones_v"] = zonesVer;
   addStatus(doc);
   addLive(doc);
+  addWatch(doc);
   addCellLocation(doc, fix);
   float vbat = readBatteryVolts();
   if (vbat >= 0) doc["batt_v"] = vbat;
@@ -1625,7 +1776,8 @@ static void sendLive() {
   doc["sig_ver"] = sigVer;
   doc["zones_v"] = zonesVer;
   addLive(doc);
-  if (doc["live"].isNull()) return;
+  addWatch(doc);
+  if (doc["live"].isNull() && doc["can_ev"].isNull()) return;
   String body, response;
   serializeJson(doc, body);
   int status = 0;
@@ -2227,6 +2379,7 @@ void setup() {
   relayWrite(prefs.getBool("inhibit", false));
   loadSignals();
   loadZones();
+  loadWatch();
   snifferMode = prefs.getBool("sniffer", SNIFFER_MODE);
   Serial.printf("Mode : %s\n", snifferMode ? "sniffer" : "suivi");
   Serial.printf("Demarrage : %s | accu du boitier %.2f V\n", resetReasonText(), boardVolts(BOARD_BAT_ADC));
@@ -2257,6 +2410,7 @@ void setup() {
 
 void loop() {
   pollCan();
+  watchTick();
   applyInhibit();
 
   bool alive = canAlive();
