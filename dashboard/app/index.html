@@ -238,9 +238,12 @@
   .jk.live .jk-pulse.b { animation-delay: 1.2s; }
   @keyframes sonar { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(4.2); opacity: 0; } }
   .jk-name { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); white-space: nowrap; font: 700 14px/1 var(--display); letter-spacing: .02em; background: var(--ink); color: var(--foam); padding: 4px 8px 3px; border-radius: 6px; }
-  /* Fleche de direction dans le point orange : pointe vers la marche */
-  .jk-dot { display: grid; place-items: center; }
-  .jk-dot svg { width: 70%; height: 70%; fill: var(--ink); }
+  /* En marche, le point devient une fleche qui pointe vers la direction suivie */
+  .jk-arrow { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; overflow: visible;
+    filter: drop-shadow(0 3px 6px rgba(14, 42, 59, .4)); transition: transform .6s var(--ease); }
+  .jk-arrow path { fill: var(--buoy); stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
+  .jk.sel .jk-arrow { width: 36px; height: 36px; margin: -18px 0 0 -18px; }
+  .jk-arrow ~ .jk-name { top: 27px; }
   .jk.approx .jk-dot { background: #fff; border-style: dashed; border-color: var(--amber); }
   /* Fond OpenStreetMap adouci pour laisser ressortir le jet-ski et le trajet */
   .sea-tiles { filter: saturate(.55) contrast(.92) brightness(1.04); }
@@ -820,7 +823,7 @@ function markerIcon(d, cls) {
   // Fleche seulement moteur allume : a l'arret, l'ancien cap serait trompeur.
   const h = d.last_can_alive ? heading[d.id] : null;
   return L.divIcon({ className: `jk ${cls}`, iconSize: [0, 0],
-    html: `<span class="jk-pulse"></span><span class="jk-pulse b"></span><span class="jk-dot">${h != null ? `<svg viewBox="0 0 24 24" style="transform:rotate(${Math.round(h)}deg)" aria-hidden="true"><path d="M12 2 20 21 12 16.5 4 21z"/></svg>` : ''}</span><span class="jk-name">${esc(d.name)}</span>` });
+    html: `<span class="jk-pulse"></span><span class="jk-pulse b"></span>${h != null ? `<svg class="jk-arrow" viewBox="0 0 24 24" style="transform:rotate(${Math.round(h)}deg)" aria-hidden="true"><path d="M12 2 20 21 12 16.5 4 21z"/></svg>` : '<span class="jk-dot"></span>'}<span class="jk-name">${esc(d.name)}</span>` });
 }
 function drawCollCircle(id, ll) {
   const r = collRadius[id];
