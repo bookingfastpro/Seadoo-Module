@@ -246,7 +246,7 @@ function body(n) {
     const running = f && !f.done && !f.error;
     return `<p class="muted" style="margin:0">Compile et installe le logiciel NautiX par le câble (1 à 2 min la première fois). Le boîtier crée ensuite son numéro de série et son code à son premier démarrage.</p>
       <label class="check-line"><input type="checkbox" id="erase" ${st.erase ? 'checked' : ''} ${running ? 'disabled' : ''}>
-        <span><b>Boîtier recyclé : tout effacer</b><br><span class="muted small">Efface l'identité : le boîtier aura un nouveau code d'appairage. À ne faire que pour un boîtier repris à un client et retiré de son compte.</span></span></label>
+        <span><b>Boîtier recyclé : tout effacer</b><br><span class="muted small">Efface l'identité : le boîtier aura un nouveau code d'appairage. Seulement pour un boîtier repris à un client, <b>après l'avoir retiré de son compte</b> dans l'app : sinon le serveur le refusera.</span></span></label>
       ${f ? `<div class="bar ${f.pct == null && !f.done && !f.error ? 'indet' : ''}"><i style="width:${f.done ? 100 : f.pct ?? 0}%"></i></div>
         <div class="phase"><span>${esc(f.done ? 'Logiciel installé' : f.phase || 'Préparation')}${f.log ? ` · <span class="muted">${esc(f.log)}</span>` : ''}</span><span class="num">${f.done ? 100 : f.pct ?? ''}${f.pct != null || f.done ? ' %' : ''}</span></div>` : ''}
       ${f?.error ? `<div class="alert">${esc(f.error)}${f.tail ? `<pre>${esc(f.tail.join('\n'))}</pre>` : ''}</div>` : ''}
@@ -351,7 +351,7 @@ function stream(url, handlers) {
 }
 
 function flash() {
-  if (st.erase && !confirm('Tout effacer ? Le boîtier aura un nouveau numéro d\'appairage : l\'ancienne étiquette ne sera plus valable.')) return;
+  if (st.erase && !confirm('Tout effacer ?\n\nLe boîtier aura un nouveau code d\'appairage : l\'ancienne étiquette ne sera plus valable.\nIl doit d\'abord être retiré du compte de son client dans l\'app, sinon le serveur le refusera.')) return;
   st.flash = { phase: 'Démarrage', pct: null };
   render();
   const es = stream(`/api/flash?port=${encodeURIComponent(st.port)}&erase=${st.erase ? 1 : 0}`, {

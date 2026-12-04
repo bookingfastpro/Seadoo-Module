@@ -1698,6 +1698,7 @@ static void workshopTest() {
           buildReportBody(body, false, 0, 0, 0, 0);
           bool ok = httpsPost(body, resp, st) && st == 200;
           if (ok) wsCheck("serveur", "ok", "Boîtier enregistré, prêt à être ajouté à un compte");
+          else if (st == 409) wsCheck("serveur", "fail", "Ce boîtier est encore relié à un compte client : le retirer du compte dans l'app, puis relancer les vérifications");
           else if (st == 401) wsCheck("serveur", "fail", "Clé refusée : ce numéro existe déjà sur le serveur avec une autre clé");
           else wsCheck("serveur", "fail", st ? "Réponse du serveur : " + String(st) : String("Serveur injoignable"));
         }

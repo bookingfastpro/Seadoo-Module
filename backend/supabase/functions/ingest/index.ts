@@ -88,8 +88,23 @@ Deno.serve(async (req) => {
     if (error && error.code !== "23505") return new Response(error.message, { status: 500 });
     dev = created ?? (await supabase.from("devices").select("*").eq("id", serial).maybeSingle()).data;
   }
-  if (!dev || dev.key_hash !== await sha256Hex(p.key)) {
-    return new Response("unauthorized", { status: 401 });
+  const keyHash = await sha256Hex(p.key as string);
+  // Boitier remis a zero a l'atelier (« tout effacer ») : nouvelle cle et nouveau code.
+  // Accepte seulement s'il n'appartient a aucun compte (retire du compte avant).
+  if (dev && dev.key_hash !== keyHash && serial && claimH && dev.id === serial && dev.serial === serial &&
+      !dev.owner_id && (p.key as string).length >= 32) {
+    await supabase.from("devices").update({ key_hash: keyHash, claim_hash: claimH, claim_failures: 0 })
+      .eq("id", dev.id).is("owner_id", null);
+    dev = { ...dev, key_hash: keyHash, claim_hash: claimH, claim_failures: 0 };
+  }
+  if (!dev || dev.key_hash !== keyHash) {
+    // Numero connu mais encore relie a un compte : 409, pour que l'atelier l'explique.
+    let owned = !!dev?.owner_id;
+    if (!dev && serial) {
+      const { data: other } = await supabase.from("devices").select("owner_id").eq("serial", serial).maybeSingle();
+      owned = !!other?.owner_id;
+    }
+    return new Response(owned ? "owned" : "unauthorized", { status: owned ? 409 : 401 });
   }
   // Boitier deja en service avant les numeros de serie : on note son numero et son code.
   if ((!dev.serial && serial) || (!dev.claim_hash && claimH)) {
