@@ -282,12 +282,15 @@
     font: 700 11.5px/20px var(--body, inherit); text-align: center; box-shadow: 0 0 0 2px var(--surface); }
   .bell.ring svg { animation: bell-ring .9s var(--ease); transform-origin: 50% 10%; }
   @keyframes bell-ring { 0%, 100% { transform: rotate(0); } 15% { transform: rotate(16deg); } 30% { transform: rotate(-14deg); } 45% { transform: rotate(10deg); } 60% { transform: rotate(-6deg); } 75% { transform: rotate(3deg); } }
-  .bell-pop { position: absolute; top: calc(100% + 10px); right: 0; width: min(360px, calc(100vw - 24px)); max-height: min(70vh, 520px); overflow: auto;
-    background: var(--surface); border-radius: var(--r-panel); box-shadow: var(--shadow); padding: 14px; display: grid; gap: 10px; animation: rise .25s var(--ease); }
-  .bell-pop h3 { margin: 0; font-family: var(--display); font-weight: 800; font-size: 24px; line-height: 1; }
-  @media (max-width: 820px) {
-    .bell-pop { position: fixed; left: 12px; right: 12px; width: auto; top: calc(max(12px, env(safe-area-inset-top)) + 56px); max-height: 60vh; }
-  }
+  /* Alertes : plein ecran */
+  .bell-pop { position: fixed; inset: 0; z-index: 2000; background: var(--foam); overflow: auto; animation: rise .25s var(--ease);
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  .bell-pop .bp-in { max-width: 640px; margin: 0 auto; display: grid; gap: 14px; }
+  .bell-pop .bp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; position: sticky; top: 0; padding: 4px 0 8px; background: inherit; }
+  .bell-pop h3 { margin: 0; font-family: var(--display); font-weight: 800; font-size: 34px; line-height: 1; }
+  .bell-pop .bp-close { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--surface); box-shadow: var(--shadow); color: var(--ink); display: grid; place-items: center; cursor: pointer; }
+  .bell-pop .bp-close svg { width: 20px; height: 20px; }
+  .bell-pop .alerts li { padding: 14px 16px; font-size: 15px; }
   @media (prefers-reduced-motion: reduce) { .bell.ring svg, .bell-pop { animation: none; } }
   .alerts { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
   .alerts li { display: grid; grid-template-columns: 1fr auto; gap: 10px; font-size: 14px; padding: 10px 12px; background: #fff; border-radius: 12px; border: 1.5px solid #E2EBE8; }
@@ -2336,17 +2339,22 @@ function renderBell(ring = false) {
   if (!$('bellPop').hidden) fillBell();
 }
 function fillBell() {
-  $('bellPop').innerHTML = `<h3>Alertes</h3>${alertsCache.length
+  $('bellPop').innerHTML = `<div class="bp-in"><div class="bp-head"><h3>Alertes</h3>
+    <button class="bp-close" id="bellClose" aria-label="Fermer les alertes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    ${alertsCache.length
     ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${liveAgo(x.ts)}</time></li>`).join('')}</ul>`
-    : '<p class="empty-note">Aucune alerte récente.</p>'}`;
+    : '<p class="empty-note">Aucune alerte récente.</p>'}</div>`;
+  $('bellClose').onclick = (e) => { e.stopPropagation(); toggleBell(false); };
 }
 function toggleBell(open) {
   const pop = $('bellPop');
   open = open ?? pop.hidden;
   pop.hidden = !open;
   $('bell').setAttribute('aria-expanded', open);
+  document.body.style.overflow = open ? 'hidden' : '';
   if (open) {
     fillBell();
+    $('bellClose').focus();
     if (alertsCache[0]) localStorage.setItem(SEEN_KEY, alertsCache[0].ts);   // tout est vu
     renderBell();
   }
