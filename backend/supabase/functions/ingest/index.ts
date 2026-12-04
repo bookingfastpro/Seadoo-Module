@@ -177,10 +177,7 @@ Deno.serve(async (req) => {
 
   // Envoi « direct seul » : pas de point d'historique, juste le contact et les consignes.
   if (p.live_only === true) {
-    // Contact leger (veille Reactif) : moteur arrete, on note juste le contact.
-    await supabase.from("devices").update(p.ping === true
-      ? { last_ping: new Date().toISOString() }
-      : { last_seen: new Date().toISOString(), last_can_alive: true })
+    await supabase.from("devices").update({ last_seen: new Date().toISOString(), last_can_alive: true })
       .eq("id", dev.id);
     return reply(await commands(dev, p.sig_ver, p.fw, p.zones_v));
   }
@@ -422,8 +419,6 @@ async function commands(dev: Record<string, any>, sigVer?: unknown, fw?: unknown
     sleep_mode: dev.sleep_mode ?? (dev.power_save ? "deep" : "connected"),
     power_save: (dev.sleep_mode ?? (dev.power_save ? "deep" : "connected")) === "deep",
     mode: dev.mode ?? "tracker",
-    // Veille Reactif : rythme du contact leger (ordres recus en ~2 min).
-    ping_s: dev.ping_interval_s ?? 120,
     // Voyants : changer d'epoque = le boitier reapprend l'etat normal du bus.
     watch_ep: dev.watch_epoch ?? 1,
   };

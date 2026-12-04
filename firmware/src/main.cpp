@@ -111,9 +111,6 @@ static bool inhibitWanted = false;                // consigne du serveur
 static bool inhibitActive = false;                // etat reel du relais
 static uint32_t activeIntervalS = ACTIVE_INTERVAL_S;
 static uint32_t parkedIntervalS = PARKED_INTERVAL_S;
-// Reactif (veille connectee) : contact leger regulier, sans GPS, pour recevoir les ordres
-// du panel (mise a jour, blocage...) en quelques minutes au lieu d'attendre le point complet.
-static uint32_t pingIntervalS = 120;
 // Mode a l'arret, choisi dans le panel (garde en memoire) :
 //   SLEEP_CONNECTED : Reactif     - 4G en veille connectee, demarrage vu en ~5 s
 //   SLEEP_WATCH     : Stockage    - 4G eteinte, ecoute du bus : demarrage vu en ~40-60 s
@@ -1453,11 +1450,6 @@ static void handleServerResponse(const String &response) {
     }
   }
   uint32_t a = doc["active_interval_s"] | 0;
-  uint32_t ps = doc["ping_s"] | 0;
-  if (ps >= 30 && ps <= 3600 && ps != pingIntervalS) {
-    pingIntervalS = ps;
-    prefs.putUInt("ping_s", ps);
-  }
   uint32_t p = doc["parked_interval_s"] | 0;
   if (a >= 5 && a <= 3600 && a != activeIntervalS) {
     activeIntervalS = a;
@@ -1828,28 +1820,6 @@ static uint32_t activeIntervalMs() {
 #endif
 }
 
-// Contact leger en veille connectee : juste l'identite et les versions, pour recevoir
-// les ordres (la reponse est traitee comme d'habitude : mise a jour, blocage...).
-static void sendPing() {
-  if (!modemConnect()) return;
-  JsonDocument doc;
-  doc["device_id"] = devId;
-  doc["key"] = devKey;
-  doc["mode"] = "tracker";
-  doc["live_only"] = true;
-  doc["ping"] = true;
-  doc["fw"] = fwVersion();
-  doc["sig_ver"] = sigVer;
-  doc["zones_v"] = zonesVer;
-  addWatch(doc);
-  String body, response;
-  serializeJson(doc, body);
-  int status = 0;
-  bool ok = httpsPost(body, response, status) && status == 200;
-  Serial.printf("# Contact leger : %s (HTTP %d)\n", ok ? "OK" : "ECHEC", status);
-  if (ok) handleServerResponse(response);
-}
-
 static void goToSleep() {
   Serial.printf("Sommeil pour %lu s\n", (unsigned long)parkedIntervalS);
 #if COLLISION_ENABLE && THROTTLE_LIMIT_ENABLE
@@ -1892,12 +1862,6 @@ static void goToSleep() {
     Serial.printf("# Veille legere (%s) : reveil a la premiere trame CAN ou a la minuterie\n", sleepModeName(sleepMode));
     Serial.flush();
     if (sleepMode == SLEEP_CONNECTED) {
-      // Reactif : reveil au prochain contact leger (ou au point complet s'il vient avant).
-      uint32_t since = (millis() - lastReportMs) / 1000;
-      uint32_t until = since < parkedIntervalS ? parkedIntervalS - since : 0;
-      uint32_t sleepS = max((uint32_t)10, min(pingIntervalS, until));
-      esp_sleep_enable_timer_wakeup((uint64_t)sleepS * 1000000ULL);
-      Serial.printf("# Prochain contact dans %lu s\n", (unsigned long)sleepS);
       modemSleep();                      // Reactif : modem en veille connectee
     } else if (modemReady) {
       modem.poweroff();                  // Stockage : modem eteint, il redemarrera au besoin
@@ -1926,11 +1890,7 @@ static void goToSleep() {
       pollCan();
       delay(5);
     }
-    // Point complet si le moteur tourne ou s'il est l'heure ; sinon simple contact leger.
-    bool reportDue = engine || canAlive() || sleepMode != SLEEP_CONNECTED ||
-                     (millis() - lastReportMs) / 1000 + 5 >= parkedIntervalS;
-    if (reportDue) reportedOnce = false; // envoi immediat (sans attendre le GPS si moteur)
-    else sendPing();
+    reportedOnce = false;                // envoi immediat (sans attendre le GPS si moteur)
     return;
   }
   if (modemReady) modem.poweroff();      // sommeil profond : modem eteint
@@ -2419,7 +2379,6 @@ void setup() {
   inhibitWanted = prefs.getBool("inhibit_w", false);
   activeIntervalS = prefs.getUInt("active_s", ACTIVE_INTERVAL_S);
   parkedIntervalS = prefs.getUInt("parked_s", PARKED_INTERVAL_S);
-  pingIntervalS = prefs.getUInt("ping_s", 120);
   sleepMode = prefs.getUChar("sleepm", SLEEP_CONNECTED);
   if (sleepMode > SLEEP_DEEP) sleepMode = SLEEP_CONNECTED;
   relayWrite(prefs.getBool("inhibit", false));
@@ -2508,7 +2467,7 @@ void loop() {
   }
   if (!alive) {
     // Jet-ski eteint et position envoyee : un dernier point puis sommeil profond.
-    if (lastCanMs != 0) { sendReport(false); lastReportMs = millis(); }   // il vient de s'eteindre
+    if (lastCanMs != 0) sendReport(false);        // il vient de s'eteindre
     goToSleep();
   }
   delay(2);
