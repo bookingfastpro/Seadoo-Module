@@ -263,6 +263,8 @@
   details.more > summary::after { content: ''; width: 8px; height: 8px; border-right: 2px solid var(--ink-2); border-bottom: 2px solid var(--ink-2); transform: rotate(45deg); margin: -4px 2px 0 4px; transition: transform .25s var(--ease); }
   details.more[open] > summary::after { transform: rotate(-135deg); margin-top: 4px; }
   details.more > .cmds { padding: 0 10px 10px; }
+  details.more > .more-foot { padding: 0 10px 10px; }
+  details.more > .more-foot .decode-cta { margin-top: 0; }
   details.health-more { margin-top: 18px; }
   details.health-more > .health-in { padding: 0 10px 10px; }
   .opts { display: grid; gap: 8px; }
@@ -797,8 +799,8 @@ function renderPanel() {
         ${owner ? cmd('mode', 'Mode', (d.mode === 'sniffer' ? 'Sniffer' : 'Suivi') + (modePending ? ' · au prochain contact' : ''), modePending ? 'wait' : '', `data-mode="${d.mode === 'sniffer' ? 'tracker' : 'sniffer'}"`) : ''}
         ${isAdmin ? firmwareCtl(d) : ''}
       </div>
+      ${isAdmin ? `<div class="more-foot"><button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button></div>` : ''}
     </details>`}
-    ${isAdmin ? `<button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button>` : ''}
 
     ${isAdmin ? `<details class="more health-more"${healthOpen ? ' open' : ''}>
       <summary>${svg('box')}État du boîtier<small>${on.label}</small></summary>
