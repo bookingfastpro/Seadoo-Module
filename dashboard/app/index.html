@@ -285,6 +285,9 @@
   .bell-pop { position: absolute; top: calc(100% + 10px); right: 0; width: min(360px, calc(100vw - 24px)); max-height: min(70vh, 520px); overflow: auto;
     background: var(--surface); border-radius: var(--r-panel); box-shadow: var(--shadow); padding: 14px; display: grid; gap: 10px; animation: rise .25s var(--ease); }
   .bell-pop h3 { margin: 0; font-family: var(--display); font-weight: 800; font-size: 24px; line-height: 1; }
+  @media (max-width: 820px) {
+    .bell-pop { position: fixed; left: 12px; right: 12px; width: auto; top: calc(max(12px, env(safe-area-inset-top)) + 56px); max-height: 60vh; }
+  }
   @media (prefers-reduced-motion: reduce) { .bell.ring svg, .bell-pop { animation: none; } }
   .alerts { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
   .alerts li { display: grid; grid-template-columns: 1fr auto; gap: 10px; font-size: 14px; padding: 10px 12px; background: #fff; border-radius: 12px; border: 1.5px solid #E2EBE8; }
