@@ -1075,7 +1075,13 @@ static void applyModeFromServer(const char *m) {
 
 static void handleServerResponse(const String &response) {
   JsonDocument doc;
-  if (response.isEmpty() || deserializeJson(doc, response)) return;
+  DeserializationError jerr = deserializeJson(doc, response);
+  if (response.isEmpty() || jerr) {
+    // Reponse vide ou coupee : consignes, decodage et mise a jour seraient ignores.
+    Serial.printf("# Reponse serveur illisible (%u octets, %s)\n", response.length(),
+                  response.isEmpty() ? "vide" : jerr.c_str());
+    return;
+  }
   if (doc["start_inhibit"].is<bool>()) inhibitWanted = doc["start_inhibit"].as<bool>();
 #if DIAG_LIMIT_ENABLE
   if (doc["speed_limit"].is<bool>()) {

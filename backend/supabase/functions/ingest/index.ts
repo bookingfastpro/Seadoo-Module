@@ -24,6 +24,17 @@ function distanceM(lat1: number, lon1: number, lat2: number, lon2: number): numb
 
 const SERIAL_RE = /^NX-[0-9A-F]{8}$/;
 
+// Reponse au boitier : du JSON, mais envoye comme des octets bruts. En JSON, le reseau
+// de Supabase (Cloudflare) decoupe la reponse en morceaux (Transfer-Encoding: chunked)
+// et le modem 4G ne garde que le premier : une reponse de plus de ~400 octets arrivait
+// coupee, donc illisible (consignes, decodage et mise a jour ignores). En
+// application/octet-stream, la reponse part d'un bloc avec sa taille (Content-Length).
+function reply(obj: unknown): Response {
+  return new Response(new TextEncoder().encode(JSON.stringify(obj)), {
+    headers: { "content-type": "application/octet-stream" },
+  });
+}
+
 const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 
@@ -152,7 +163,7 @@ Deno.serve(async (req) => {
         series: cr.series && typeof cr.series === "object" ? cr.series : null,
       },
     }).eq("id", cr.step).eq("device_id", dev.id);
-    return Response.json(await commands(dev));
+    return reply(await commands(dev));
   }
 
   const lat = num(p.lat), lon = num(p.lon);
@@ -274,7 +285,7 @@ Deno.serve(async (req) => {
       .eq("id", cap.step).eq("device_id", dev.id).in("state", ["recording", "stopping"]);
   }
 
-  return Response.json(await commands(dev, p.sig_ver, p.fw));
+  return reply(await commands(dev, p.sig_ver, p.fw));
 });
 
 // Consignes renvoyees au boitier a chaque contact.
