@@ -7,8 +7,8 @@ jet-skis). Trois éléments : la base, la fonction `ingest`, le tableau de bord.
 
 1. Créer un projet sur supabase.com (région Europe).
 2. SQL Editor → coller et exécuter `backend/supabase/migrations/001_init.sql`,
-   puis `backend/supabase/migrations/002_vehicle_catalog.sql` (catalogue des
-   véhicules supportés + rôle super-admin).
+   puis `002_vehicle_catalog.sql` (catalogue des véhicules supportés + rôle
+   super-admin), puis `003_mode.sql` (bascule suivi / sniffer à distance).
    - Pour devenir super-admin : Authentication → Users → copie ton `user id`, puis
      dans le SQL Editor : `insert into public.admins (user_id) values ('TON-UUID');`
    - Le catalogue démarre avec les deux GTX ; un super-admin y ajoute d'autres

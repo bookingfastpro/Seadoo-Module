@@ -46,6 +46,8 @@ Deno.serve(async (req) => {
 
   const lat = num(p.lat), lon = num(p.lon);
   const fix = p.fix === true && lat !== null && lon !== null;
+  // Mode dans lequel le boitier tourne (absent sur les anciens firmwares = suivi).
+  const mode = p.mode === "sniffer" ? "sniffer" : "tracker";
 
   const { error } = await supabase.from("telemetry").insert({
     device_id: dev.id,
@@ -62,6 +64,8 @@ Deno.serve(async (req) => {
     coolant_c: num(p.coolant_c),
     batt_v: num(p.batt_v),
     rssi: num(p.rssi),
+    mode: mode,
+    can_frames: num(p.can_frames),
   });
   if (error) return new Response(error.message, { status: 500 });
 
@@ -85,9 +89,11 @@ Deno.serve(async (req) => {
   const update: Record<string, unknown> = {
     last_seen: new Date().toISOString(),
     last_can_alive: p.can_alive === true,
-    inhibit_active: p.inhibit_active === true,
+    current_mode: mode,
     outside_geofence: outside,
   };
+  // Le sniffer ne rapporte pas l'etat du relais : on ne l'ecrase pas.
+  if (typeof p.inhibit_active === "boolean") update.inhibit_active = p.inhibit_active;
   if (fix) {
     update.last_lat = lat;
     update.last_lon = lon;
@@ -100,5 +106,6 @@ Deno.serve(async (req) => {
     active_interval_s: dev.active_interval_s,
     parked_interval_s: dev.parked_interval_s,
     collision_radius_m: dev.collision_radius_m,
+    mode: dev.mode ?? "tracker",
   });
 });

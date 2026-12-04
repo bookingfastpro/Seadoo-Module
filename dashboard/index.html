@@ -8,6 +8,7 @@
 <style>
   :root { --bg:#0e1a24; --panel:#16283a; --line:#27425c; --text:#e8f0f6; --muted:#8fa6ba; --accent:#2fb5c9; --warn:#f0a53a; --bad:#e2574c; --ok:#3fbf7f; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; }
   header { padding: 10px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
@@ -22,7 +23,7 @@
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin: 10px 0; font-variant-numeric: tabular-nums; }
   .grid b { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
   .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--line); white-space: nowrap; }
-  .pill.on { background: var(--ok); color: #04210f; } .pill.bad { background: var(--bad); }
+  .pill.on { background: var(--ok); color: #04210f; } .pill.bad { background: var(--bad); } .pill.sniff { background: var(--warn); color: #2a1a00; }
   button, input { font: inherit; border-radius: 8px; border: 1px solid var(--line); padding: 8px 12px; background: #0e1a24; color: var(--text); }
   button { cursor: pointer; background: var(--accent); border-color: var(--accent); color: #032329; font-weight: 600; }
   button.ghost { background: transparent; color: var(--text); border-color: var(--line); font-weight: 400; }
@@ -89,7 +90,7 @@ function ago(ts) {
 
 async function refresh() {
   const { data, error } = await db.from('devices')
-    .select('id,name,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
+    .select('id,name,mode,current_mode,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
     .order('name');
   if (error) { $('devices').innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
   devices = data;
@@ -105,12 +106,19 @@ async function refresh() {
   for (const d of devices) {
     const t = latest[d.id] || {};
     const pending = d.start_inhibit !== !!d.inhibit_active;
+    const sniff = d.current_mode === 'sniffer';
+    const modePending = d.current_mode && d.mode !== d.current_mode;
     const el = document.createElement('div');
     el.className = 'card' + (d.id === selected ? ' sel' : '');
     el.innerHTML = `
-      <h2>${esc(d.name)} <span class="pill ${d.last_can_alive ? 'on' : ''}">${d.last_can_alive ? 'allumé' : 'éteint'}</span></h2>
+      <h2>${esc(d.name)} <span><span class="pill ${sniff ? 'sniff' : ''}">${sniff ? 'sniffer' : 'suivi'}</span> <span class="pill ${d.last_can_alive ? 'on' : ''}">${d.last_can_alive ? 'allumé' : 'éteint'}</span></span></h2>
       <div class="muted">${ago(d.last_seen)}${d.outside_geofence ? ' · <span class="err">hors zone</span>' : ''}</div>
-      <div class="grid">
+      <div class="row" style="margin-top:8px;align-items:center">
+        <button data-act="mode" class="ghost">${d.mode === 'sniffer' ? 'Passer en suivi' : 'Passer en sniffer'}</button>
+        ${modePending ? `<span class="muted">→ ${d.mode === 'sniffer' ? 'sniffer' : 'suivi'} au prochain contact${d.current_mode === 'tracker' ? ' (jusqu’à 30 min à l’arrêt)' : ' (~1 min)'}</span>` : ''}
+      </div>
+      ${sniff ? `<div class="grid"><div><b>Trames CAN</b>${val(t.can_frames, '')}</div><div><b>Réseau</b>${val(t.rssi, ' /31')}</div><div><b>Position</b>${t.fix ? 'OK' : 'pas de fix'}</div></div>` : ''}
+      <div class="grid" ${sniff ? 'hidden' : ''}>
         <div><b>Vitesse</b>${val(t.speed_kmh ?? t.gps_speed_kmh, ' km/h')}</div>
         <div><b>Régime</b>${val(t.rpm, ' tr/min')}</div>
         <div><b>Carburant</b>${val(t.fuel_pct, ' %')}</div>
@@ -158,7 +166,15 @@ async function drawSelected() {
 }
 
 async function onCard(d, act) {
-  if (act === 'inhibit') {
+  if (act === 'mode') {
+    const next = d.mode === 'sniffer' ? 'tracker' : 'sniffer';
+    const msg = next === 'sniffer'
+      ? `Passer ${d.name} en mode sniffer ?\nIl enregistre tout le bus CAN sur la carte SD et ouvre le WiFi NAUTIX. Il n'envoie plus sa position que toutes les minutes.`
+      : `Repasser ${d.name} en mode suivi ?`;
+    if (!confirm(msg)) return;
+    const { error } = await db.from('devices').update({ mode: next }).eq('id', d.id);
+    if (error) alert(error.message);
+  } else if (act === 'inhibit') {
     if (!d.start_inhibit && !confirm(`Bloquer le démarrage de ${d.name} ?\nLe blocage ne s'applique jamais moteur en marche.`)) return;
     await db.from('devices').update({ start_inhibit: !d.start_inhibit }).eq('id', d.id);
   } else if (act === 'zone') {
@@ -212,7 +228,7 @@ function initMqtt() {
 // Pousse la consigne au boîtier via MQTT (message retenu) pour une prise en compte immédiate.
 async function publishCmd(id) {
   if (!mqttClient || !mqttClient.connected) return;
-  const r = await db.from('devices').select('start_inhibit,speed_limit,active_interval_s,parked_interval_s,collision_radius_m').eq('id', id).maybeSingle();
+  const r = await db.from('devices').select('start_inhibit,speed_limit,active_interval_s,parked_interval_s,collision_radius_m,mode').eq('id', id).maybeSingle();
   if (r.data) mqttClient.publish('seadoo/' + id + '/cmd', JSON.stringify(r.data), { retain: true, qos: 1 });
 }
 

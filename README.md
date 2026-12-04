@@ -52,6 +52,7 @@ Aucun code ni service d'un fabricant tiers n'est repris.
 5. **Anti-démarrage** (optionnel) — [docs/04-securite.md](docs/04-securite.md)
 6. **Anti-collision** entre modules — [docs/05-anti-collision.md](docs/05-anti-collision.md)
 7. **Temps réel (1 s) par MQTT** — [docs/06-mqtt.md](docs/06-mqtt.md)
+8. **Tableau de bord sur Coolify** (+ bascule suivi / sniffer à distance) — [docs/09-coolify.md](docs/09-coolify.md)
 
 ## État de vérification
 

@@ -31,8 +31,11 @@
 #ifndef SNIFFER_WEB
 #define SNIFFER_WEB 1          // page web locale en mode sniffer (voir sniffer_web.h)
 #endif
-#if SNIFFER_MODE && SNIFFER_WEB
+#if SNIFFER_WEB
 #include "sniffer_web.h"
+#endif
+#ifndef SNIFFER_HEARTBEAT_S
+#define SNIFFER_HEARTBEAT_S 60  // mode sniffer : signe de vie au serveur (et lecture du mode voulu)
 #endif
 #ifndef CAN_SELFTEST
 #define CAN_SELFTEST 0
@@ -79,6 +82,9 @@ static bool inhibitWanted = false;                // consigne du serveur
 static bool inhibitActive = false;                // etat reel du relais
 static uint32_t activeIntervalS = ACTIVE_INTERVAL_S;
 static uint32_t parkedIntervalS = PARKED_INTERVAL_S;
+// Mode courant, choisi a chaud depuis le tableau de bord et garde en memoire (NVS).
+// SNIFFER_MODE (config.h) ne sert plus que de valeur par defaut au premier demarrage.
+static bool snifferMode = SNIFFER_MODE;
 
 // ---------- CAN ----------
 static bool canStart() {
@@ -133,8 +139,8 @@ static int pollCan(File *log = nullptr) {
     lastCanMs = millis() | 1;
     if (m.rtr) continue;
     decodeFrame(m);
-#if SNIFFER_MODE && SNIFFER_WEB
-    snifweb::onFrame(m);
+#if SNIFFER_WEB
+    if (snifferMode) snifweb::onFrame(m);
 #endif
     if (log) {
       char line[80];
@@ -172,6 +178,7 @@ static bool engineRunning() {
 }
 
 static void modemPowerOn();   // definie plus bas (section Modem)
+static void startSnifferNetTask();   // definie plus bas : GPS + signe de vie au serveur
 
 // ---------- Mode sniffer ----------
 static void snifferLoop() {
@@ -190,16 +197,12 @@ static void snifferLoop() {
   }
   Serial.println("ms,id,ext,dlc,b0,b1,b2,b3,b4,b5,b6,b7");
   if (log) log.println("ms,id,ext,dlc,b0,b1,b2,b3,b4,b5,b6,b7");
-#if SNIFFER_MODE && SNIFFER_WEB
+#if SNIFFER_WEB
   snifweb::begin(&canFrameCount, (bool)log, name);
 #endif
-#if SNIFFER_MODE && SNIFFER_WEB
-  // GPS sur la page web : on allume le modem pour son recepteur GNSS seulement
-  // (pas de reseau cellulaire, pas besoin de carte SIM).
-  modemPowerOn();
-  uint32_t gpsT0 = millis(), lastGps = 0;
-  int gpsState = 0;
-#endif
+  // Le modem (GPS + signe de vie au serveur) vit dans une tache a part : ses
+  // attentes de plusieurs secondes ne bloquent jamais la lecture du bus CAN.
+  startSnifferNetTask();
 
   uint32_t lastFlush = 0, lastStatus = 0;
 #if CAN_SELFTEST
@@ -244,30 +247,11 @@ static void snifferLoop() {
       log.flush();
       lastFlush = now;
     }
-#if SNIFFER_MODE && SNIFFER_WEB
+#if SNIFFER_WEB
     static uint32_t lastWebStat = 0;
     static twai_status_info_t webSt = {};
     if (now - lastWebStat > 500) { twai_get_status_info(&webSt); lastWebStat = now; }
     snifweb::loop(webSt.bus_error_count, webSt.rx_missed_count);
-    if (now - lastGps > 2000) {          // GPS : un test toutes les 2 s, sans bloquer le CAN
-      lastGps = now;
-      if (gpsState == 0 || gpsState == 3) {
-        if (modem.testAT(300)) {
-          modem.enableGPS();
-          gpsState = 1;
-          Serial.println("# GPS : modem pret, recherche des satellites");
-        } else if (now - gpsT0 > 45000) {
-          gpsState = 3;
-        }
-        snifweb::setGps(gpsState, false, 0, 0, 0, 0, 0, 0, 0);
-      } else {
-        float la = 0, lo = 0, sp = 0, al = 0, ac = 0;
-        int vs = 0, us = 0;
-        bool fix = modem.getGPS(&la, &lo, &sp, &al, &vs, &us, &ac);
-        gpsState = fix ? 2 : 1;
-        snifweb::setGps(gpsState, fix, la, lo, sp, al, vs, us, ac);
-      }
-    }
 #endif
     if (now - lastStatus > 5000) {
       lastStatus = now;
@@ -676,6 +660,21 @@ static void applySpeedLimit(bool on) {
 }
 #endif
 
+// Mode voulu par le tableau de bord : s'il differe du mode courant, on le garde
+// en memoire et on redemarre dedans.
+static void applyModeFromServer(const char *m) {
+  bool wantSniffer;
+  if (strcmp(m, "sniffer") == 0) wantSniffer = true;
+  else if (strcmp(m, "tracker") == 0) wantSniffer = false;
+  else return;
+  if (wantSniffer == snifferMode) return;
+  prefs.putBool("sniffer", wantSniffer);
+  Serial.printf("# Changement de mode demande : %s. Redemarrage...\n", wantSniffer ? "sniffer" : "suivi");
+  Serial.flush();
+  delay(500);
+  ESP.restart();
+}
+
 static void handleServerResponse(const String &response) {
   JsonDocument doc;
   if (response.isEmpty() || deserializeJson(doc, response)) return;
@@ -702,6 +701,7 @@ static void handleServerResponse(const String &response) {
   }
   prefs.putBool("inhibit_w", inhibitWanted);
   applyInhibit();
+  applyModeFromServer(doc["mode"] | "");
 }
 
 // Acquiert un fix GNSS (waitFix : attendre, au reveil a froid) et met a jour
@@ -731,6 +731,7 @@ static void buildReportBody(String &body, bool fix, float lat, float lon, float 
   JsonDocument doc;
   doc["device_id"] = DEVICE_ID;
   doc["key"] = DEVICE_KEY;
+  doc["mode"] = "tracker";
   doc["fix"] = fix;
   if (fix) {
     doc["lat"] = serialized(String(lat, 6));
@@ -851,6 +852,80 @@ static void goToSleep() {
   esp_deep_sleep_start();
 }
 
+// ---------- Mode sniffer : tache reseau (GPS + signe de vie) ----------
+static volatile bool snifFix = false;
+static volatile float snifLat = 0, snifLon = 0;
+
+static void snifferHeartbeat() {
+  if (!modemConnect()) return;
+  JsonDocument doc;
+  doc["device_id"] = DEVICE_ID;
+  doc["key"] = DEVICE_KEY;
+  doc["mode"] = "sniffer";
+  doc["fix"] = (bool)snifFix;
+  if (snifFix) {
+    doc["lat"] = serialized(String((float)snifLat, 6));
+    doc["lon"] = serialized(String((float)snifLon, 6));
+  }
+  doc["can_alive"] = canAlive();
+  doc["can_frames"] = canFrameCount;
+  doc["rssi"] = modem.getSignalQuality();
+  String body, response;
+  serializeJson(doc, body);
+  int status = 0;
+  bool ok = httpsPost(body, response, status) && status == 200;
+  Serial.printf("# Signe de vie serveur : %s (HTTP %d)\n", ok ? "OK" : "ECHEC", status);
+  if (!ok) return;
+  JsonDocument r;
+  if (!deserializeJson(r, response)) applyModeFromServer(r["mode"] | "");
+}
+
+static void snifferNetTask(void *) {
+  modemPowerOn();
+  uint32_t t0 = millis(), lastGps = 0, lastBeat = 0;
+  int gpsState = 0;   // 0 = attente modem, 1 = recherche, 2 = position, 3 = modem muet
+  for (;;) {
+    uint32_t now = millis();
+    if (now - lastGps > 2000) {
+      lastGps = now;
+      if (gpsState == 0 || gpsState == 3) {
+        if (modem.testAT(300)) {
+          modem.init();
+          modem.enableGPS();
+          modemReady = true;
+          gpsState = 1;
+          Serial.println("# GPS : modem pret, recherche des satellites");
+        } else if (now - t0 > 45000) {
+          gpsState = 3;
+        }
+#if SNIFFER_WEB
+        snifweb::setGps(gpsState, false, 0, 0, 0, 0, 0, 0, 0);
+#endif
+      } else {
+        float la = 0, lo = 0, sp = 0, al = 0, ac = 0;
+        int vs = 0, us = 0;
+        bool fix = modem.getGPS(&la, &lo, &sp, &al, &vs, &us, &ac);
+        gpsState = fix ? 2 : 1;
+        if (fix) { snifLat = la; snifLon = lo; }
+        snifFix = fix;
+#if SNIFFER_WEB
+        snifweb::setGps(gpsState, fix, la, lo, sp, al, vs, us, ac);
+#endif
+      }
+    }
+    if (modemReady && (lastBeat == 0 || now - lastBeat > (uint32_t)SNIFFER_HEARTBEAT_S * 1000UL)) {
+      lastBeat = now;
+      snifferHeartbeat();
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+  }
+}
+
+static void startSnifferNetTask() {
+  // Coeur 0 : la boucle CAN/SD/web reste seule sur le coeur 1.
+  xTaskCreatePinnedToCore(snifferNetTask, "snifnet", 12288, nullptr, 1, nullptr, 0);
+}
+
 // ---------- Programme principal ----------
 void setup() {
   Serial.begin(115200);
@@ -864,12 +939,12 @@ void setup() {
   activeIntervalS = prefs.getUInt("active_s", ACTIVE_INTERVAL_S);
   parkedIntervalS = prefs.getUInt("parked_s", PARKED_INTERVAL_S);
   relayWrite(prefs.getBool("inhibit", false));
+  snifferMode = prefs.getBool("sniffer", SNIFFER_MODE);
+  Serial.printf("Mode : %s\n", snifferMode ? "sniffer" : "suivi");
 
   if (!canStart()) Serial.println("Echec demarrage CAN");
 
-#if SNIFFER_MODE
-  snifferLoop();
-#endif
+  if (snifferMode) snifferLoop();   // ne revient jamais
 
 #if COLLISION_ENABLE
   collisionInit();
