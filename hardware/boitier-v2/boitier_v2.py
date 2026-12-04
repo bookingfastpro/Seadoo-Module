@@ -6,7 +6,7 @@ Génère :  python3 boitier_v2.py   ->  boitier_v2_fond.stl, boitier_v2_couvercl
 Dépendances : pip install manifold3d trimesh numpy matplotlib
 
 Repère intérieur (vue de dessus, mm) :
-  X 0..ZC        zone prise : embase M12 5 broches sur la paroi X=0, buzzer Ø12 sur la même paroi,
+  X 0..ZC        zone prise : embase Deutsch DT04-6P-L012 sur la paroi X=0, buzzer Ø12 sur la même paroi,
                  câble USB-C coudé quand le couvercle est ouvert
   X ZC..L        carte v1.1, vissée sur 4 plots (vis autotaraudeuses pour plastique, Ø2,9)
   Z 0            dessous du fond
@@ -30,7 +30,7 @@ GAP = 0.75                               # jeu carte / paroi
 ZC = 24.0                                # zone prise + câble USB, à gauche de la carte
 L = ZC + (PCB_X1 - PCB_X0) + 2 * GAP     # 115,5 : longueur intérieure
 W = (PCB_Y1 - PCB_Y0) + 2 * GAP          # 84,5  : largeur intérieure
-H = 27.0                                 # hauteur intérieure (fond -> plan de joint)
+H = 35.6                                 # hauteur intérieure : imposée par la collerette Deutsch (35,5 mm)
 WALL, FLOOR, R_IN = 4.4, 2.4, 4.0                 # 4,4 : 1,2 mm de chaque côté de la gorge du joint
 
 STANDOFF = 5.0                           # dessous de carte à 5 mm du fond intérieur
@@ -49,14 +49,19 @@ COL_R = R_IN + WALL / 2 + GROOVE_W / 2 + 0.8 + COL_D / 2
 LID_T = 2.8
 LIP_T, LIP_H, LIP_GAP = 1.4, 3.0, 0.35
 
-# Embase M12 5 broches (codage A, NMEA 2000), montage avant, filetage PG9 ou M16×1,5, écrou intérieur ≤ 20 sur plats
-M12_HOLE = 16.3                          # passe le PG9 (15,2) comme le M16 (16,0)
-M12_Y = 16.0                             # en face du connecteur J1 de la carte
-M12_Z = FLOOR + 11.8                     # écrou (Ø circonscrit 23) entre le fond et la lèvre du couvercle
-M12_NUT = 23.0
-M12_FACE = 27.0                          # plan d'appui extérieur pour le joint torique
+# Embase Deutsch DT04-6P-L012 (plan TE 0425-017-0000), collerette à plat sur un plot en relief, paroi X=0
+#   découpe 25,40 × 25,40 R6,35 ; 4 trous à 45,01 × 24,00 ; collerette 54,99 × 35,51 × 3,71 ; corps 20,65 derrière
+#   4 vis M4 dans des inserts M4 borgnes (Ø5,6 × 7,5) noyés dans le plot : rien ne traverse la paroi
+DT_CUT, DT_CUT_R = 25.4, 6.35
+DT_HOLES_DY, DT_HOLES_DZ = 45.01, 24.00
+DT_FLANGE_W, DT_FLANGE_H = 54.99, 35.51
+DT_BODY = 20.65
+DT_Y = 56.0                              # le long de la paroi (loin de l'USB-C)
+DT_Z = 1.9 + DT_FLANGE_H / 2             # collerette juste au-dessus du chanfrein du fond
+PAD_T = 4.0
+M4_INSERT_D, M4_INSERT_L = 5.6, 7.5
 
-BUZ_D, BUZ_Y, BUZ_Z, BUZ_MEMBRANE = 12.0, 64.0, FLOOR + 13.0, 1.3
+BUZ_D, BUZ_Y, BUZ_Z, BUZ_MEMBRANE = 12.0, 14.0, FLOOR + 16.0, 1.3
 
 # GPS : patch céramique 25 × 25 collé sous le couvercle, au-dessus du modem (loin de J1)
 GPS_PATCH, GPS_CX, GPS_CY = 25.5, 76.0, 50.0
@@ -153,11 +158,16 @@ def make_base():
         body += boss ^ inner
         body -= cyl(PILOT_L + 0.01, PILOT_D).translate(at(bx, by, FLOOR + STANDOFF - PILOT_L))
 
-    # embase M12 sur la paroi X=0 : plan d'appui extérieur + trou
-    x, y, z = at(0, M12_Y, M12_Z)
-    face = rrect(M12_FACE, M12_FACE, 4).extrude(0.8).rotate((0, -90, 0)).translate((x - WALL + 0.01, y, z))
-    body += face
-    body -= cyl(WALL + 4, M12_HOLE).rotate((0, 90, 0)).translate((x - WALL - 2, y, z))
+    # embase Deutsch sur la paroi X=0 : plot en relief, découpe, inserts M4 borgnes
+    xo = -L / 2 - WALL - PAD_T                           # face extérieure du plot
+    _, y, z = at(0, DT_Y, DT_Z)
+    z1 = DT_Z + DT_FLANGE_H / 2 + 0.4
+    pad = rrect(z1, DT_FLANGE_W + 1.0, 2.0).extrude(PAD_T + WALL / 2).rotate((0, 90, 0)).translate((xo, y, z1 / 2))
+    body += pad
+    body -= rrect(DT_CUT, DT_CUT, DT_CUT_R).extrude(PAD_T + WALL + 2).rotate((0, 90, 0)).translate((xo - 1, y, z))
+    for dy in (-DT_HOLES_DY / 2, DT_HOLES_DY / 2):
+        for dz in (-DT_HOLES_DZ / 2, DT_HOLES_DZ / 2):
+            body -= cyl(M4_INSERT_L + 0.5, M4_INSERT_D).rotate((0, 90, 0)).translate((xo - 0.5, y + dy, z + dz))
 
     # buzzer : logement sur la paroi X=0 + membrane amincie
     x, y, z = at(0, BUZ_Y, BUZ_Z)
@@ -228,10 +238,9 @@ def board_solids():
 
 def check(base, lid_in_place):
     zt = FLOOR + H
-    assert M12_Z - M12_NUT / 2 >= FLOOR, "écrou M12 dans le fond"
-    assert M12_Z + M12_NUT / 2 <= zt - LIP_H, "écrou M12 contre la lèvre du couvercle"
-    assert M12_Y - M12_FACE / 2 >= -WALL + 1 and M12_Y + M12_NUT / 2 < BUZ_Y - (BUZ_D + 3.2) / 2, "M12 mal placée"
-    assert M12_Y - M12_NUT / 2 >= R_IN, "écrou M12 dans l'arrondi d'angle"
+    assert DT_Z - DT_FLANGE_H / 2 > BOTTOM_CHAMFER and DT_Z + DT_FLANGE_H / 2 < zt, "collerette DT hors de la paroi"
+    assert DT_Y + DT_FLANGE_W / 2 < W + WALL - 1 and DT_Y - DT_FLANGE_W / 2 > BUZ_Y - 6, "collerette DT mal placée"
+    assert WALL + PAD_T <= 16.5 and M4_INSERT_L < WALL + PAD_T - 0.4, "épaisseur paroi + plot"
     pcb, parts = board_solids()
     inter = (pcb ^ base).volume()
     # la carte ne doit toucher le fond que sur les plots
@@ -239,9 +248,10 @@ def check(base, lid_in_place):
     for ref, p in parts:
         assert (p ^ base).volume() < 0.01, f"{ref} touche le fond"
         assert (p ^ lid_in_place).volume() < 0.01, f"{ref} touche le couvercle"
-    # écrou M12 + arrière de l'embase (cylindre Ø23 × 22) libres
-    x, y, z = at(0, M12_Y, M12_Z)
-    nut = cyl(22, M12_NUT).rotate((0, 90, 0)).translate((x + 0.01, y, z))
+    # arrière de l'embase Deutsch (corps 25,4 × 25,4 + 8 mm pour les fils) libre
+    inside = DT_BODY - (WALL + PAD_T) + 8.0
+    _, y, z = at(0, DT_Y, DT_Z)
+    nut = box(inside, DT_CUT, DT_CUT).translate((-L / 2 + 0.01, y - DT_CUT / 2, z - DT_CUT / 2))
     assert (nut ^ base).volume() < 1.0 and (nut ^ lid_in_place).volume() < 0.01, "pas la place pour l'arrière de l'embase"
     assert all((nut ^ p).volume() < 0.01 for _, p in parts) and (nut ^ pcb).volume() < 0.01, "embase contre la carte"
     # fiche USB-C coudée devant J4 : 12 mm de long, 9 × 7 de section
@@ -249,7 +259,7 @@ def check(base, lid_in_place):
     ux, uy = pcb_to_box(j4[1], (j4[2] + j4[4]) / 2)
     plug = box(12, 9, 7).translate(at(ux - 12.5, uy - 4.5, FLOOR + STANDOFF + PCB_T - 2))
     assert (plug ^ base).volume() < 0.01 and (plug ^ nut).volume() < 0.01, "pas la place pour la fiche USB-C"
-    print("contrôles OK : carte, composants, embase M12, fiche USB-C")
+    print("contrôles OK : carte, composants, embase Deutsch, fiche USB-C")
 
 
 def export(man, path):

@@ -28,10 +28,11 @@ for ref, s in parts:
     if ref == "J1":   # header seul pour l'image
         s = s ^ B.box(500, 500, B.FLOOR + B.STANDOFF + B.PCB_T + 7).translate((-250, -250, 0))
     p.add_mesh(pvmesh(s), color=col.get(ref, "#3a3a3a"))
-x, y, z = B.at(0, B.M12_Y, B.M12_Z)
-m12 = B.cyl(14, 19.5).rotate((0, 90, 0)).translate((x - B.WALL - 14, y, z)) + \
-    B.cyl(18, 15).rotate((0, 90, 0)).translate((x - B.WALL - 2, y, z))
-p.add_mesh(pvmesh(m12), color="#9aa0a6", smooth_shading=False)
+_, y, z = B.at(0, B.DT_Y, B.DT_Z)
+xo = -B.L / 2 - B.WALL - B.PAD_T
+m12 = B.box(3.7, B.DT_FLANGE_W, B.DT_FLANGE_H).translate((xo - 3.7, y - B.DT_FLANGE_W / 2, z - B.DT_FLANGE_H / 2)) + \
+    B.rrect(22, 22, 5).extrude(24).rotate((0, 90, 0)).translate((xo - 3.7 - 24, y, z))
+p.add_mesh(pvmesh(m12), color="#8e9196", smooth_shading=False)
 lid_side = lid.translate((0, B.W + 2 * B.WALL + 30, 0))
 p.add_mesh(pvmesh(lid_side), color="#5a6270", smooth_shading=False)
 p.camera_position = [(-150, -230, 210), (0, 40, 5), (0, 0, 1)]
@@ -42,7 +43,7 @@ p = pv.Plotter(window_size=(1600, 1000))
 p.set_background("white")
 p.add_mesh(pvmesh(base), color="#5a6270", smooth_shading=False, specular=0.2)
 p.add_mesh(pvmesh(lid.rotate((180, 0, 0)).translate((0, 0, B.FLOOR + B.H + top))), color="#646c7a", smooth_shading=False)
-p.add_mesh(pvmesh(m12), color="#9aa0a6", smooth_shading=False)
+p.add_mesh(pvmesh(m12), color="#8e9196", smooth_shading=False)
 p.camera_position = [(-210, -190, 170), (0, 0, 10), (0, 0, 1)]
 p.screenshot("apercu_v2_ferme.png")
 print("ok")
