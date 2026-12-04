@@ -434,7 +434,7 @@ if (!cfg) document.body.innerHTML = '<p style="padding:24px">Fichier <code>confi
 const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
 let map, mapCentered = false, markers = {}, approx = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
-let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, alertsCache = [];
+let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, lastTemp = {}, alertsCache = [];
 let isAdmin = false, catalog = null;
 let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné
 
@@ -480,6 +480,7 @@ function tickLive() {
   for (const el of document.querySelectorAll('[data-wake]')) el.textContent = wakeTxt(+el.dataset.wake);
 }
 const ICON = {
+  temp: '<path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z"/><path d="M12 17.5V9"/>',
   box: '<path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/>',
   net: '<path d="M2 9a15 15 0 0 1 20 0"/><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',
   gps: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
@@ -630,6 +631,7 @@ function renderPanel() {
   const t = latest[d.id] || {};
   const hours = t.engine_hours != null ? t : lastHours[d.id];
   const batt = t.batt_v != null ? t : lastBatt[d.id];
+  const temp = t.coolant_c != null ? t : lastTemp[d.id];
   const on = onlineState(d);
   const sniff = d.current_mode === 'sniffer';
   const modePending = d.current_mode && d.mode !== d.current_mode;
@@ -661,6 +663,7 @@ function renderPanel() {
       <div class="gauge-row">${svg('fuel')}<span class="lbl">Carburant</span><span class="num">${fuel == null ? '—' : fmt(fuel) + ' %'}</span>
         <div class="fuel-bar"><i class="${fuel != null && fuel < 15 ? 'low' : ''}" style="width:${fuel == null ? 0 : Math.min(100, Math.max(0, fuel))}%"></i></div></div>
       <div class="gauge-row">${svg('clock')}<span class="lbl">Heures moteur</span><span class="num"${hours && t.engine_hours == null ? ` title="Relevé ${ago(hours.ts)}"` : ''}>${hours == null ? '—' : fmt(hours.engine_hours, 1) + ' h'}</span></div>
+      <div class="gauge-row">${svg('temp')}<span class="lbl">Température moteur</span><span class="num"${temp && t.coolant_c == null ? ` title="Relevé ${ago(temp.ts)}"` : ''}>${temp == null ? '—' : fmt(temp.coolant_c) + ' °C'}</span></div>
       <div class="gauge-row">${svg('batt')}<span class="lbl">Batterie</span><span class="num"${batt && t.batt_v == null ? ` title="Relevé ${ago(batt.ts)}"` : ''}>${batt == null ? '—' : fmt(batt.batt_v, 1) + ' V'}</span></div>
     </div>
 
@@ -878,7 +881,7 @@ async function refresh() {
   devices = data || [];
   if (selected && !devices.some((d) => d.id === selected)) { selected = null; view = 'list'; }
   await Promise.all(devices.map(async (d) => {
-    const [r, f, h, b, sg] = await Promise.all([
+    const [r, f, h, b, sg, tp] = await Promise.all([
       db.from('telemetry').select('*').eq('device_id', d.id).order('ts', { ascending: false }).limit(1),
       db.from('telemetry').select('ts').eq('device_id', d.id).eq('fix', true).order('ts', { ascending: false }).limit(1),
       // Heures moteur : le bus ne les donne que jet-ski reveille, on garde le dernier releve.
@@ -886,12 +889,14 @@ async function refresh() {
       db.from('telemetry').select('ts,batt_v').eq('device_id', d.id).not('batt_v', 'is', null).order('ts', { ascending: false }).limit(1),
       // Dernier signal 4G mesure (99 = pas encore mesure juste apres l'accroche au reseau).
       db.from('telemetry').select('ts,rssi,operator').eq('device_id', d.id).not('rssi', 'is', null).neq('rssi', 99).order('ts', { ascending: false }).limit(1),
+      db.from('telemetry').select('ts,coolant_c').eq('device_id', d.id).not('coolant_c', 'is', null).order('ts', { ascending: false }).limit(1),
     ]);
     latest[d.id] = r.data?.[0];
     lastFix[d.id] = f.data?.[0]?.ts;
     lastHours[d.id] = h.data?.[0];
     lastBatt[d.id] = b.data?.[0];
     lastSignal[d.id] = sg.data?.[0];
+    lastTemp[d.id] = tp.data?.[0];
   }));
   const a = await db.from('alerts').select('ts,message').order('ts', { ascending: false }).limit(6);
   alertsCache = a.data || [];
@@ -1580,6 +1585,7 @@ function onTelemetry(row) {
   if (row.engine_hours != null) lastHours[id] = row;
   if (row.batt_v != null) lastBatt[id] = row;
   if (row.rssi != null && row.rssi !== 99) lastSignal[id] = row;
+  if (row.coolant_c != null) lastTemp[id] = row;
   if (row.fix) {
     lastFix[id] = row.ts;
     if (track && trackFor === id && row.lat != null) track.addLatLng([row.lat, row.lon]);
