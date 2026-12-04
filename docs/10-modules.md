@@ -113,3 +113,25 @@ se suit en direct. Le propriétaire peut supprimer une balade.
 
 Côté serveur, tout se fait dans la base à chaque point GPS reçu (déclencheur
 `rides_on_point` sur `telemetry`, migration 019) : rien à changer dans le boîtier.
+
+## Zones interdites
+
+Liste des modules → **Zones interdites** → **Dessiner une zone** : on touche la carte
+à chaque coin (3 points minimum, jusqu'à 200), puis **Terminer**, un nom et une
+vitesse limite (facultative). Les zones valent pour tous les modules du propriétaire ;
+les membres de son équipe les voient sur la carte.
+
+À chaque position reçue (table `positions` ou point complet), la base vérifie si le
+jet-ski est dans une zone (migration 021) :
+
+- entrée : alerte « … est entré dans la zone interdite … » ;
+- vitesse au-dessus de la limite (+2 km/h de tolérance) : une alerte par passage ;
+- sortie : alerte, seulement après 10 s dehors (le GPS qui tremble au bord ne crée
+  pas d'alertes en série).
+
+**Pas encore de limitation automatique de la vitesse** : il faut d'abord la commande
+de bridage du calculateur (docs/08). Les zones et leur vitesse limite sont prêtes
+pour ce jour-là.
+
+Le point de départ des balades peut aussi être **choisi sur la carte** (Commandes →
+Point de départ → Choisir sur la carte).

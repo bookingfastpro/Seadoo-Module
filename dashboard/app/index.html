@@ -224,6 +224,15 @@
   .alerts li { display: grid; grid-template-columns: 1fr auto; gap: 10px; font-size: 14px; padding: 10px 12px; background: #fff; border-radius: 12px; border: 1.5px solid #E2EBE8; }
   .alerts time { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
   .empty-note { color: var(--ink-3); font-size: 14px; }
+  .map-hint { position: absolute; z-index: 1100; top: calc(max(12px, env(safe-area-inset-top)) + 58px); left: 50%; transform: translateX(-50%);
+    width: min(440px, calc(100% - 24px)); background: var(--surface); box-shadow: var(--shadow); border-radius: var(--r-panel); padding: 14px 16px; display: grid; gap: 8px; }
+  .map-hint b { font-weight: 700; }
+  .map-hint span { color: var(--ink-2); font-size: 14px; }
+  .map-hint .mh-acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .map-hint .btn { min-height: 38px; padding: 0 12px; font-size: 14px; }
+  @media (min-width: 821px) { .map-hint { left: calc(50% + 216px); width: min(460px, calc(100% - 480px)); } }
+  #map.picking, #map.picking .leaflet-interactive { cursor: crosshair; }
+  .zone-row .mod-name { font-size: 20px; }
   .hist-cta { margin-top: 18px; width: 100%; justify-content: space-between; min-height: 56px; padding: 0 18px; }
   .hist-cta > span { display: flex; align-items: center; gap: 10px; }
   .hist-cta small { font-weight: 500; color: var(--ink-3); }
@@ -443,6 +452,7 @@
 <!-- Application -->
 <div id="app" hidden>
   <div id="map" role="application" aria-label="Carte des jet-skis"></div>
+  <div class="map-hint" id="mapHint" role="status" aria-live="polite" hidden></div>
   <div class="topbar">
     <div class="brand">Nauti<span>X</span></div>
     <div class="spacer"></div>
@@ -479,6 +489,7 @@ let isAdmin = false, catalog = null;
 let me = null, shareRole = {};   // mon compte ; role sur les modules partages avec moi
 let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné ; 'rides' : ses balades ; 'ride' : une balade
 let ridesCache = [], rideSel = null, homes = {};
+let zonesCache = [], zoneLayers = {};
 
 // ---------- Petites aides ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -535,6 +546,7 @@ const ICON = {
   route: '<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/>',
   speed: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
   home: '<path d="M4 21V10l8-6 8 6v11"/><path d="M9 21v-6h6v6"/>',
+  zone: '<path d="M4 6l7-3 9 4-2 11-8 3-6-6z"/><path d="M8 9l8 8M16 9l-8 8"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
   wave: '<path d="M2 15c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/><path d="M2 19c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/><path d="M7 11l3-6 4 4 3-2"/>',
 };
@@ -671,6 +683,7 @@ function consoleBlock(d, t) {
 // ---------- Panneau du jet-ski sélectionné ----------
 function renderPanel() {
   const d = devices.find((x) => x.id === selected);
+  if (view === 'zones') return renderZones();
   if (view === 'list' || !d) return renderList();
   if (view === 'rides') return renderRides(d);
   if (view === 'ride') return renderRide(d);
@@ -774,6 +787,7 @@ function renderList() {
   $('panelBody').innerHTML = `
     <div class="fleet-head"><h1>Mes modules</h1><div class="acts">${devices.some((d) => d.owner_id === me) ? '<button class="btn line" data-team>Équipe</button>' : ''}<button class="btn buoy" data-add>+ Ajouter</button></div></div>
     ${devices.length ? `<div class="mods">${items}</div>` : '<div class="empty">Aucun module sur ton compte. Appuie sur <b>Ajouter</b> et saisis le numéro de série et le code inscrits sur l’étiquette du boîtier.</div>'}
+    ${canEditZones() ? `<button class="btn line hist-cta" data-zones><span>${svg('zone')}Zones interdites</span><small>${zonesCache.length ? zonesCache.length + ' zone' + (zonesCache.length > 1 ? 's' : '') : 'aucune'}</small></button>` : ''}
     <h2 class="sec">Alertes</h2>
     ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${liveAgo(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
     ${installBlock()}`;
@@ -781,6 +795,7 @@ function renderList() {
   for (const b of $('panelBody').querySelectorAll('.mod')) b.onclick = () => selectDevice(b.dataset.id);
   for (const b of $('panelBody').querySelectorAll('[data-add]')) b.onclick = () => addModule();
   for (const b of $('panelBody').querySelectorAll('[data-team]')) b.onclick = () => teamDialog();
+  for (const b of $('panelBody').querySelectorAll('[data-zones]')) b.onclick = () => openZones();
   const ib = $('installBtn');
   if (ib) ib.onclick = installApp;
 }
@@ -945,6 +960,7 @@ async function refresh() {
     lastTemp[d.id] = tp.data?.[0];
     lastFuel[d.id] = fu.data?.[0];
   }));
+  await loadZones();
   const a = await db.from('alerts').select('ts,message').order('ts', { ascending: false }).limit(6);
   alertsCache = a.data || [];
   renderPanel();
@@ -1288,7 +1304,7 @@ function renderRide(d) {
   for (const el of $('panelBody').querySelectorAll('[data-act]')) el.onclick = () => onAction(d, el.dataset.act, el.dataset);
 }
 
-// Point de depart : cercle pose sur la position actuelle du jet-ski.
+// Point de depart : cercle choisi sur la carte ou pose sur le jet-ski.
 async function homeDialog(d) {
   const save = async (patch, msg) => {
     const { error } = await db.from('devices').update(patch).eq('id', d.id);
@@ -1296,29 +1312,26 @@ async function homeDialog(d) {
     toast(msg);
     refresh();
   };
-  if (!d.home_radius_m) {
-    if (d.last_lat == null) return toast('Il faut une position GPS du jet-ski pour poser le point de départ.');
-    const r = await ask({ title: 'Point de départ', text: 'Un cercle est posé sur la position actuelle du jet-ski. Une balade commence quand il en sort et se termine quand il y revient.', input: { label: 'Rayon du cercle (mètres, de 20 à 5000)', value: 100, min: 20, max: 5000 }, ok: 'Poser ici' });
-    if (!r || r < 20 || r > 5000) return;
-    return save({ home_lat: d.last_lat, home_lon: d.last_lon, home_radius_m: Math.round(r) }, `Point de départ posé (cercle de ${fmt(r)} m)`);
-  }
+  const has = d.home_radius_m != null;
   let act = null, forced = null;
   const p = formDialog(`<h3 id="dlgT">Point de départ</h3>
-    <p>Le cercle de départ des balades. Le modifier termine la balade en cours.</p>
-    <label class="field">Rayon du cercle (mètres)<input class="input" id="hR" type="number" inputmode="numeric" min="20" max="5000" value="${d.home_radius_m}" required></label>
+    <p>${has ? 'Le cercle de départ des balades. Le modifier termine la balade en cours.'
+      : 'Une balade commence quand le jet-ski sort de ce cercle et se termine quand il y revient.'}</p>
+    <label class="field">Rayon du cercle (mètres)<input class="input" id="hR" type="number" inputmode="numeric" min="20" max="5000" value="${has ? d.home_radius_m : 100}" required></label>
     <div class="actions" style="justify-content:flex-start">
-      <button type="button" class="btn line" data-x="here" ${d.last_lat == null ? 'disabled' : ''}>Placer sur le jet-ski</button>
-      <button type="button" class="btn quiet" data-x="remove" style="color:var(--port)">Retirer</button>
+      ${has ? '<button type="button" class="btn line" data-x="map">Choisir sur la carte</button>' : ''}
+      <button type="button" class="btn line" data-x="here" ${d.last_lat == null ? 'disabled' : ''}>Sur le jet-ski</button>
+      ${has ? '<button type="button" class="btn quiet" data-x="remove" style="color:var(--port)">Retirer</button>' : ''}
     </div>`,
-  'Enregistrer', async () => {
-    act = forced || 'radius';
+  has ? 'Enregistrer' : 'Choisir sur la carte', async () => {
+    const kind = forced || (has ? 'radius' : 'map');
     forced = null;
     const v = Number($('hR').value);
-    if (act !== 'remove' && !(v >= 20 && v <= 5000)) return 'Rayon entre 20 et 5000 m';
-    act = { kind: act, r: Math.round(v) };
+    if (kind !== 'remove' && !(v >= 20 && v <= 5000)) return 'Rayon entre 20 et 5000 m';
+    act = { kind, r: Math.round(v) };
     return true;
   });
-  // Entree = Enregistrer ; ces deux boutons passent par la meme validation.
+  // Entree = bouton principal ; les autres boutons passent par la meme validation.
   for (const b of $('dialogHost').querySelectorAll('[data-x]')) b.onclick = () => { forced = b.dataset.x; $('dlgOk').click(); };
   const ok = await p;
   if (!ok || !act) return;
@@ -1326,8 +1339,195 @@ async function homeDialog(d) {
     if (!await ask({ title: 'Retirer le point de départ ?', text: 'Plus aucune balade ne sera enregistrée. Les balades déjà enregistrées sont gardées.', ok: 'Retirer', danger: true })) return;
     return save({ home_lat: null, home_lon: null, home_radius_m: null }, 'Point de départ retiré');
   }
-  if (act.kind === 'here') return save({ home_lat: d.last_lat, home_lon: d.last_lon, home_radius_m: act.r }, 'Point de départ déplacé sur le jet-ski');
+  if (act.kind === 'here') return save({ home_lat: d.last_lat, home_lon: d.last_lon, home_radius_m: act.r }, 'Point de départ posé sur le jet-ski');
+  if (act.kind === 'map') {
+    const ll = await pickPointOnMap('Point de départ', act.r);
+    if (!ll) return;
+    return save({ home_lat: ll[0], home_lon: ll[1], home_radius_m: act.r }, `Point de départ placé (cercle de ${fmt(act.r)} m)`);
+  }
   return save({ home_radius_m: act.r }, `Cercle de départ réglé à ${fmt(act.r)} m`);
+}
+
+// ---------- Choix sur la carte ----------
+function mapHint(html) {
+  const h = $('mapHint');
+  h.hidden = !html;
+  h.innerHTML = html || '';
+}
+// Mobile : on replie le panneau pour liberer la carte.
+function freeMap() { $('panel').classList.remove('open'); }
+// Un point : le cercle suit le curseur, un toucher le pose.
+function pickPointOnMap(title, radius) {
+  return new Promise((resolve) => {
+    const c = map.getCenter();
+    const ghost = L.circle(c, { radius, color: '#0B7A8C', weight: 2, dashArray: '6 6', fillColor: '#0B7A8C', fillOpacity: .1, interactive: false }).addTo(map);
+    const move = (e) => ghost.setLatLng(e.latlng);
+    const click = (e) => end([+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]);
+    const end = (v) => {
+      map.off('click', click).off('mousemove', move);
+      ghost.remove();
+      $('map').classList.remove('picking');
+      mapHint(null);
+      resolve(v);
+    };
+    freeMap();
+    $('map').classList.add('picking');
+    map.on('click', click).on('mousemove', move);
+    mapHint(`<b>${esc(title)}</b><span>Touche la carte à l’endroit voulu : le cercle de ${fmt(radius)} m s’y pose.</span>
+      <div class="mh-acts"><button class="btn line" id="mhCancel">Annuler</button></div>`);
+    $('mhCancel').onclick = () => end(null);
+  });
+}
+// Un polygone : un toucher par coin, « Terminer » a partir de 3 points.
+function drawZoneOnMap() {
+  return new Promise((resolve) => {
+    const pts = [];
+    const shape = L.polygon([], { color: '#D33A2C', weight: 2, dashArray: '6 6', fillColor: '#D33A2C', fillOpacity: .12, interactive: false }).addTo(map);
+    const dots = L.layerGroup().addTo(map);
+    const upd = () => {
+      shape.setLatLngs(pts);
+      dots.clearLayers();
+      pts.forEach((pt) => L.circleMarker(pt, { radius: 6, color: '#0E2A3B', weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(dots));
+      $('mhTxt').textContent = pts.length < 3
+        ? `Touche la carte pour placer les coins de la zone (${pts.length} sur 3 minimum).`
+        : `${pts.length} points. Continue pour affiner le contour, ou termine.`;
+      $('mhDone').disabled = pts.length < 3;
+      $('mhUndo').disabled = !pts.length;
+    };
+    const click = (e) => { pts.push([+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]); upd(); };
+    const end = (v) => {
+      map.off('click', click);
+      shape.remove();
+      dots.remove();
+      $('map').classList.remove('picking');
+      mapHint(null);
+      resolve(v);
+    };
+    freeMap();
+    $('map').classList.add('picking');
+    map.on('click', click);
+    mapHint(`<b>Nouvelle zone interdite</b><span id="mhTxt"></span>
+      <div class="mh-acts"><button class="btn line" id="mhCancel">Annuler</button><button class="btn line" id="mhUndo">Retirer le dernier</button><button class="btn buoy" id="mhDone">Terminer</button></div>`);
+    $('mhCancel').onclick = () => end(null);
+    $('mhUndo').onclick = () => { pts.pop(); upd(); };
+    $('mhDone').onclick = () => end(pts.slice());
+    upd();
+  });
+}
+
+// ---------- Zones interdites ----------
+const canEditZones = () => isAdmin || devices.some((d) => d.owner_id === me);
+async function loadZones() {
+  const { data } = await db.from('zones').select('id,owner_id,name,points,limit_kmh').order('created_at');
+  zonesCache = data || [];
+  drawZones();
+}
+function drawZones() {
+  const seen = new Set();
+  for (const z of zonesCache) {
+    seen.add(z.id);
+    const tip = `${esc(z.name)}${z.limit_kmh ? ` · ${z.limit_kmh} km/h max` : ''}`;
+    if (!zoneLayers[z.id]) {
+      zoneLayers[z.id] = L.polygon(z.points, { color: '#D33A2C', weight: 2, fillColor: '#D33A2C', fillOpacity: .12 }).addTo(map);
+    }
+    zoneLayers[z.id].setLatLngs(z.points).bindTooltip(tip, { sticky: true });
+  }
+  for (const id of Object.keys(zoneLayers)) {
+    if (!seen.has(Number(id))) { zoneLayers[id].remove(); delete zoneLayers[id]; }
+  }
+}
+function openZones(dir = 'fwd') {
+  view = 'zones';
+  selected = null;
+  $('panelBody').scrollTop = 0;
+  renderPanel();
+  animateView(dir);
+  drawMarkers();
+  drawSelected();
+}
+function renderZones() {
+  const mine = zonesCache.filter((z) => isAdmin || z.owner_id === me);
+  const items = mine.map((z) => `<button class="mod zone-row" data-zone="${z.id}">
+      <span><span class="mod-name">${esc(z.name)}</span>
+        <div class="mod-sub">${z.points.length} points · ${z.limit_kmh ? `vitesse limite ${z.limit_kmh} km/h` : 'pas de vitesse limite'}</div></span>
+      <span class="mod-side">${svg('next')}</span></button>`).join('');
+  $('panelBody').innerHTML = `
+    <button class="btn quiet back" data-zback>${svg('back')}Tous les modules</button>
+    <div class="ride-head"><h1>Zones interdites</h1>
+      <p>Valables pour tous tes modules. Un jet-ski qui entre dans une zone déclenche une alerte, et une autre s’il y dépasse la vitesse limite. La limitation automatique de la vitesse viendra quand le bridage par le calculateur sera disponible.</p></div>
+    <button class="btn buoy hist-cta" data-zdraw><span>${svg('zone')}Dessiner une zone</span></button>
+    ${mine.length ? `<div class="mods">${items}</div>` : '<p class="empty-note" style="margin-top:18px">Aucune zone pour l’instant.</p>'}
+    ${installBlock()}`;
+  $('panelBody').querySelector('[data-zback]').onclick = () => showList();
+  $('panelBody').querySelector('[data-zdraw]').onclick = () => newZone();
+  for (const el of $('panelBody').querySelectorAll('[data-zone]')) el.onclick = () => editZone(Number(el.dataset.zone));
+}
+function zoneForm(z) {
+  return `<label class="field">Nom de la zone<input class="input" id="zN" maxlength="40" required value="${esc(z?.name || '')}" placeholder="ex. Plage surveillée" autocomplete="off"></label>
+    <label class="field"><span>Vitesse limite <span class="hint">(km/h, vide = aucune)</span></span><input class="input" id="zL" type="number" inputmode="numeric" min="3" max="120" value="${z ? z.limit_kmh ?? '' : 10}"></label>`;
+}
+function readZoneForm() {
+  const name = $('zN').value.trim();
+  const lim = $('zL').value === '' ? null : Number($('zL').value);
+  if (!name) return 'Donne un nom à la zone';
+  if (lim !== null && !(lim >= 3 && lim <= 120)) return 'Vitesse limite entre 3 et 120 km/h';
+  return { name, limit_kmh: lim === null ? null : Math.round(lim) };
+}
+async function newZone() {
+  const pts = await drawZoneOnMap();
+  if (!pts) return;
+  let saved = false;
+  await formDialog(`<h3 id="dlgT">Zone interdite</h3>${zoneForm(null)}`, 'Enregistrer la zone', async () => {
+    const f = readZoneForm();
+    if (typeof f === 'string') return f;
+    const { error } = await db.from('zones').insert({ ...f, points: pts });
+    if (error) return error.message;
+    saved = true;
+    return true;
+  });
+  if (!saved) return;
+  toast('Zone enregistrée');
+  await loadZones();
+  if (view === 'zones') renderPanel();
+}
+async function editZone(id) {
+  const z = zonesCache.find((x) => x.id === id);
+  if (!z) return;
+  if (zoneLayers[id]) map.fitBounds(zoneLayers[id].getBounds(), { maxZoom: 16, ...fitPad() });
+  let act = null, forced = null;
+  const p = formDialog(`<h3 id="dlgT">${esc(z.name)}</h3>${zoneForm(z)}
+    <div class="actions" style="justify-content:flex-start">
+      <button type="button" class="btn line" data-x="redraw">Redessiner</button>
+      <button type="button" class="btn quiet" data-x="remove" style="color:var(--port)">Supprimer</button>
+    </div>`, 'Enregistrer', async () => {
+    const kind = forced || 'save';
+    forced = null;
+    if (kind === 'remove') { act = { kind }; return true; }
+    const f = readZoneForm();
+    if (typeof f === 'string') return f;
+    act = { kind, f };
+    return true;
+  });
+  for (const b of $('dialogHost').querySelectorAll('[data-x]')) b.onclick = () => { forced = b.dataset.x; $('dlgOk').click(); };
+  if (!await p || !act) return;
+  let patch = act.f;
+  if (act.kind === 'remove') {
+    if (!await ask({ title: 'Supprimer cette zone ?', text: `« ${z.name} » ne déclenchera plus d’alerte.`, ok: 'Supprimer', danger: true })) return;
+    const { error } = await db.from('zones').delete().eq('id', id);
+    if (error) return toast(error.message);
+    toast('Zone supprimée');
+  } else {
+    if (act.kind === 'redraw') {
+      const pts = await drawZoneOnMap();
+      if (!pts) return;
+      patch = { ...patch, points: pts };
+    }
+    const { error } = await db.from('zones').update(patch).eq('id', id);
+    if (error) return toast(error.message);
+    toast('Zone enregistrée');
+  }
+  await loadZones();
+  if (view === 'zones') renderPanel();
 }
 
 // ---------- Bouton de commande ----------
