@@ -102,6 +102,10 @@ static uint32_t lastCanMs = 0;                    // 0 = aucune trame depuis le 
 static uint32_t canFrameCount = 0;
 static uint32_t lastReportMs = 0;
 static bool reportedOnce = false;
+// Demarrage ou reveil sans fix GPS : le premier point part tout de suite (le panel
+// s'actualise des que la 4G est la), puis le boitier attend le GPS pour envoyer la position.
+static bool lastFixOk = false, fixPending = false;
+static uint32_t fixWaitStart = 0;
 static bool modemReady = false;
 static bool inhibitWanted = false;                // consigne du serveur
 static bool inhibitActive = false;                // etat reel du relais
@@ -1788,6 +1792,7 @@ static bool sendReport(bool waitFix) {
   if (!modemConnect()) return false;
   float lat, lon, speed, acc;
   bool fix = acquireFix(waitFix, lat, lon, speed, acc);
+  lastFixOk = fix;
   String body;
   buildReportBody(body, fix, lat, lon, speed, acc);
 
@@ -2426,9 +2431,11 @@ void loop() {
 #endif
 
   if (!reportedOnce || (alive && now - lastReportMs >= activeIntervalMs())) {
-    // Premier envoi : on attend le fix GNSS, sauf moteur tournant (regime, heures,
-    // carburant a l'instant ; la position suit au point suivant, 30 s plus tard).
-    sendReport(!reportedOnce && !alive);
+    // Premier envoi tout de suite, sans attendre le GPS : etat, accu, antenne 4G.
+    // Moteur arrete et pas encore de fix : on reste eveille pour envoyer la position.
+    bool first = !reportedOnce;
+    sendReport(false);
+    if (first && !alive && !lastFixOk) { fixPending = true; fixWaitStart = millis(); }
     reportedOnce = true;
     lastReportMs = millis();
     lastLiveSendMs = lastReportMs;
@@ -2440,6 +2447,24 @@ void loop() {
     return;
   }
 
+  if (!alive && fixPending) {
+    // En attente du GPS (2 s entre deux essais) : la position part des qu'il capte.
+    static uint32_t lastTry = 0;
+    if (now - fixWaitStart > (uint32_t)GPS_FIX_TIMEOUT_S * 1000UL) {
+      fixPending = false;
+      Serial.println("# Pas de fix GPS : position approchee par la 4G seulement");
+    } else if (now - lastTry > 2000) {
+      lastTry = now;
+      float la, lo;
+      if (modemReady && modem.getGPS(&la, &lo)) {
+        sendReport(false);
+        fixPending = false;
+        Serial.printf("# Position envoyee (fix en %lu s)\n", (unsigned long)((millis() - fixWaitStart) / 1000));
+      }
+    }
+    delay(2);
+    return;
+  }
   if (!alive) {
     // Jet-ski eteint et position envoyee : un dernier point puis sommeil profond.
     if (lastCanMs != 0) sendReport(false);        // il vient de s'eteindre
