@@ -255,6 +255,18 @@
   .dialog .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
   .fleet-head .btn { min-height: 38px; padding: 0 14px; font-size: 14px; }
   .release { color: var(--port); margin: 18px auto 0; display: flex; }
+  .fleet-head .acts { display: flex; gap: 8px; }
+  .fleet-head .btn { white-space: nowrap; }
+  .team { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 300px; overflow: auto; }
+  .team li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1.5px solid var(--rule); border-radius: var(--r-ctl); }
+  .team li > span { display: grid; gap: 2px; min-width: 0; }
+  .team b { overflow-wrap: anywhere; font-weight: 600; }
+  .team small, .role-note { color: var(--ink-3); font-size: 12px; }
+  .team .btn { min-height: 38px; padding: 0 12px; font-size: 14px; }
+  .checks { display: grid; gap: 6px; max-height: 210px; overflow: auto; }
+  .checks label { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1.5px solid var(--rule); border-radius: var(--r-ctl); font-weight: 600; cursor: pointer; }
+  .dialog .field .checks input { width: 18px; height: 18px; min-width: 18px; padding: 0; margin: 0; border: 0; box-shadow: none; accent-color: var(--lagoon); flex: none; }
+  .dialog .seg { justify-self: start; }
   @keyframes fade { from { opacity: 0; } }
   @keyframes rise { from { opacity: 0; transform: translateY(18px) scale(.98); } }
   #toast { position: fixed; z-index: 3500; left: 50%; bottom: 24px; transform: translate(-50%, 140%); background: var(--ink); color: var(--foam); padding: 12px 18px; border-radius: 14px;
@@ -436,6 +448,7 @@ const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 let map, mapCentered = false, markers = {}, approx = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
 let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, lastTemp = {}, alertsCache = [];
 let isAdmin = false, catalog = null;
+let me = null, shareRole = {};   // mon compte ; role sur les modules partages avec moi
 let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné
 
 // ---------- Petites aides ----------
@@ -604,8 +617,7 @@ function consoleBlock(d, t) {
   const rpm = t.rpm, speed = t.speed_kmh ?? t.gps_speed_kmh;
   if (rpm == null && speed == null) {
     return `<div class="console-empty"><b>Les données moteur ne sont pas encore lues.</b>
-      <span class="muted small">Régime, vitesse et carburant apparaîtront ici une fois le bus CAN du jet-ski décodé.</span>
-      <button class="btn buoy" data-act="decode">${svg('wave')}Décoder le bus CAN</button></div>`;
+      <span class="muted small">Régime, vitesse et carburant apparaîtront ici dès que le jet-ski sera allumé${isAdmin ? ' (et son bus CAN décodé : assistant sous les commandes)' : ''}.</span></div>`;
   }
   const L = Math.PI * 80;   // demi-cercle de rayon 80
   const frac = rpm == null ? 0 : Math.min(1, Math.max(0, rpm / RPM_MAX));
@@ -637,26 +649,25 @@ function renderPanel() {
   const modePending = d.current_mode && d.mode !== d.current_mode;
   const inhibitPending = d.start_inhibit !== !!d.inhibit_active;
   const fuel = t.fuel_pct;
+  const role = roleOf(d), owner = role === 'owner';
   const keepScroll = $('panelBody').scrollTop;
 
   $('panelBody').innerHTML = `
     <button class="btn quiet back" data-act="back">${svg('back')}Tous les modules</button>
     <section class="craft">
-      <div class="craft-title"><h1>${esc(d.name)}</h1><button class="rename" data-act="rename" title="Renommer" aria-label="Renommer ${esc(d.name)}">${svg('edit')}</button></div>
-      <div class="craft-id">${d.vehicle_make ? `${esc(d.vehicle_make)} ${esc(d.vehicle_model || '')} ${esc(d.vehicle_year || '')} · ` : ''}N° ${esc(d.serial || d.id)} · <button class="linkish" data-act="vehicle">Changer de véhicule</button></div>
+      <div class="craft-title"><h1>${esc(d.name)}</h1>${owner ? `<button class="rename" data-act="rename" title="Renommer" aria-label="Renommer ${esc(d.name)}">${svg('edit')}</button>` : ''}</div>
+      <div class="craft-id">${d.vehicle_make ? `${esc(d.vehicle_make)} ${esc(d.vehicle_model || '')} ${esc(d.vehicle_year || '')} · ` : ''}N° ${esc(d.serial || d.id)}${owner ? ' · <button class="linkish" data-act="vehicle">Changer de véhicule</button>' : ''}</div>
       <div class="craft-meta">
         <span class="chip ${on.level}"><span class="led"></span>${on.label}</span>
         <span class="chip ${d.last_can_alive ? 'ok' : ''}"><span class="led"></span>Moteur ${d.last_can_alive ? 'allumé' : 'éteint'}</span>
         ${sniff ? '<span class="chip sniff">Sniffer</span>' : ''}
         ${d.outside_geofence ? '<span class="chip alert">Hors zone</span>' : ''}
+        ${owner ? '' : `<span class="chip">Partagé · ${ROLES[role].label}</span>`}
       </div>
       <div class="muted small" style="margin-top:8px">Dernier contact ${liveAgo(d.last_seen)}</div>
     </section>
 
     ${consoleBlock(d, t)}
-
-    <h2 class="sec">État du boîtier</h2>
-    ${healthTiles(d, t, lastFix[d.id])}
 
     <h2 class="sec">Moteur</h2>
     <div class="gauges">
@@ -667,19 +678,19 @@ function renderPanel() {
       <div class="gauge-row">${svg('batt')}<span class="lbl">Batterie</span><span class="num"${batt && t.batt_v == null ? ` title="Relevé ${ago(batt.ts)}"` : ''}>${batt == null ? '—' : fmt(batt.batt_v, 1) + ' V'}</span></div>
     </div>
 
-    <h2 class="sec">Commandes</h2>
+    ${role === 'viewer' ? '' : `<h2 class="sec">Commandes</h2>
     <div class="controls">
       <div class="ctl">
         <div><b>Démarrage autorisé</b><small class="${inhibitPending ? 'pending' : ''}">${inhibitPending ? 'Changement envoyé, appliqué au prochain contact' : d.inhibit_active ? 'Le démarrage est bloqué' : 'Le jet-ski peut démarrer'}</small></div>
         <button class="switch" role="switch" aria-checked="${!d.start_inhibit}" data-act="inhibit" aria-label="Démarrage autorisé"></button>
       </div>
-      <div class="ctl">
+      ${owner ? `<div class="ctl">
         <div><b>Mode du boîtier</b><small class="${modePending ? 'pending' : ''}">${modePending ? `Passage en ${d.mode === 'sniffer' ? 'sniffer' : 'suivi'} au prochain contact${d.current_mode === 'tracker' ? ' (jusqu’à 30 min à l’arrêt)' : ''}` : sniff ? 'Enregistre tout le bus CAN' : 'Envoie sa position'}</small></div>
         <div class="seg" role="group" aria-label="Mode du boîtier">
           <button data-act="mode" data-mode="tracker" aria-pressed="${d.mode !== 'sniffer'}">Suivi</button>
           <button data-act="mode" data-mode="sniffer" aria-pressed="${d.mode === 'sniffer'}">Sniffer</button>
         </div>
-      </div>
+      </div>` : ''}
       <div class="ctl">
         <div><b>Zone autorisée</b><small>${d.geofence_radius_m ? `Rayon de ${fmt(d.geofence_radius_m)} m, alerte à la sortie` : 'Aucune zone définie'}</small></div>
         <button class="btn line" data-act="zone">${d.geofence_radius_m ? 'Retirer' : 'Créer ici'}</button>
@@ -694,12 +705,16 @@ function renderPanel() {
       </div>
       ${sleepCtl(d)}
       ${isAdmin ? firmwareCtl(d) : ''}
-    </div>
+    </div>`}
     ${isAdmin ? `<button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button>` : ''}
+
+    <h2 class="sec">État du boîtier</h2>
+    ${healthTiles(d, t, lastFix[d.id])}
 
     <h2 class="sec">Alertes</h2>
     ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${liveAgo(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
-    <button class="btn quiet release" data-act="release">Retirer ce module de mon compte</button>
+    ${owner ? '<button class="btn quiet release" data-act="release">Retirer ce module de mon compte</button>'
+      : '<button class="btn quiet release" data-act="leave">Ne plus suivre ce module</button>'}
     ${installBlock()}
   `;
   $('panelBody').scrollTop = keepScroll;
@@ -737,13 +752,14 @@ function renderList() {
           ${sniff ? '<span class="chip sniff">Sniffer</span>' : ''}
           ${d.outside_geofence ? '<span class="chip alert">Hors zone</span>' : ''}
           ${d.box_batt_low ? '<span class="chip alert">Accu faible</span>' : ''}
+          ${roleOf(d) === 'owner' ? '' : '<span class="chip">Partagé</span>'}
         </div>
       </span>
       <span class="mod-side">${moving ? `<span class="big num">${fmt(speed)}</span><span class="unit">km/h</span>` : svg('next')}</span>
     </button>`;
   }).join('');
   $('panelBody').innerHTML = `
-    <div class="fleet-head"><h1>Mes modules</h1><button class="btn buoy" data-add>+ Ajouter</button></div>
+    <div class="fleet-head"><h1>Mes modules</h1><div class="acts">${devices.some((d) => d.owner_id === me) ? '<button class="btn line" data-team>Équipe</button>' : ''}<button class="btn buoy" data-add>+ Ajouter</button></div></div>
     ${devices.length ? `<div class="mods">${items}</div>` : '<div class="empty">Aucun module sur ton compte. Appuie sur <b>Ajouter</b> et saisis le numéro de série et le code inscrits sur l’étiquette du boîtier.</div>'}
     <h2 class="sec">Alertes</h2>
     ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${liveAgo(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
@@ -751,6 +767,7 @@ function renderList() {
   $('panelBody').scrollTop = keepScroll;
   for (const b of $('panelBody').querySelectorAll('.mod')) b.onclick = () => selectDevice(b.dataset.id);
   for (const b of $('panelBody').querySelectorAll('[data-add]')) b.onclick = () => addModule();
+  for (const b of $('panelBody').querySelectorAll('[data-team]')) b.onclick = () => teamDialog();
   const ib = $('installBtn');
   if (ib) ib.onclick = installApp;
 }
@@ -879,6 +896,11 @@ async function refresh() {
     .order('name');
   if (error) { $('panelBody').innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
   devices = data || [];
+  me = (await db.auth.getSession()).data.session?.user?.id || null;
+  if (devices.some((d) => d.owner_id !== me)) {
+    const { data: mb } = await db.from('device_members').select('device_id,role').eq('user_id', me);
+    shareRole = Object.fromEntries((mb || []).map((x) => [x.device_id, x.role]));
+  }
   if (selected && !devices.some((d) => d.id === selected)) { selected = null; view = 'list'; }
   await Promise.all(devices.map(async (d) => {
     const [r, f, h, b, sg, tp] = await Promise.all([
@@ -970,7 +992,7 @@ function formDialog(html, okLabel, submit) {
       const ok = $('dlgOk');
       ok.disabled = true;
       $('dlgErr').hidden = true;
-      const err = await submit();
+      const err = await submit(e.submitter);
       ok.disabled = false;
       if (err === true) return close(true);
       $('dlgErr').textContent = err;
@@ -1045,6 +1067,88 @@ async function changeVehicle(d) {
   if (!await p) return;
   toast('Véhicule changé, appliqué au prochain contact');
   refresh();
+}
+
+// ---------- Equipe : partager ses modules ----------
+const ROLES = {
+  viewer: { label: 'Consultation', txt: 'Voit la carte, les données et les alertes.' },
+  operator: { label: 'Pilotage', txt: 'Peut aussi utiliser les commandes : démarrage, zone, bridage, mode à l’arrêt.' },
+};
+const roleOf = (d) => (isAdmin || d.owner_id === me) ? 'owner' : (shareRole[d.id] || 'viewer');
+function newPassword() {
+  const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return [...crypto.getRandomValues(new Uint32Array(10))].map((n) => abc[n % abc.length]).join('');
+}
+async function teamDialog() {
+  const { data, error } = await db.rpc('team_list');
+  if (error) return toast(error.message);
+  const members = data || [];
+  const nameOf = (id) => devices.find((x) => x.id === id)?.name || id;
+  let pick = 'new';
+  const p = formDialog(`<h3 id="dlgT">Mon équipe</h3>
+    <p>Partage tes modules avec les membres de ton équipe : chacun a son propre compte et ne voit que les modules que tu lui partages.</p>
+    ${members.length ? `<ul class="team">${members.map((m, i) => `<li><span><b>${esc(m.email)}</b><small>${ROLES[m.role]?.label || ''} · ${m.devices.map((x) => esc(nameOf(x))).join(', ')}</small></span><button class="btn line" data-i="${i}">Modifier</button></li>`).join('')}</ul>`
+      : '<p class="empty-note">Personne pour l’instant.</p>'}`,
+  'Ajouter un membre', async (sub) => {
+    if (sub?.dataset.i != null) pick = members[Number(sub.dataset.i)];
+    return true;
+  });
+  $('dlgNo').textContent = 'Fermer';
+  if (!await p) return;
+  return memberForm(pick === 'new' ? null : pick);
+}
+async function memberForm(m) {
+  const own = devices.filter((d) => d.owner_id === me);
+  let role = m?.role || 'viewer', removed = false, created = null;
+  const has = new Set(m ? m.devices : own.length === 1 ? [own[0].id] : []);
+  const p = formDialog(`<h3 id="dlgT">${m ? 'Membre de l’équipe' : 'Ajouter un membre'}</h3>
+    ${m ? `<p><b>${esc(m.email)}</b></p>` : `
+    <label class="field">E-mail du membre<input class="input" id="tEmail" type="email" autocomplete="off" required></label>
+    <label class="field"><span>Mot de passe <span class="hint">(à lui transmettre ; s’il a déjà un compte, il garde le sien)</span></span><input class="input code" id="tPass" type="text" minlength="8" maxlength="64" autocomplete="off" required style="text-transform:none" value="${newPassword()}"></label>`}
+    <div class="field">Rôle
+      <div class="seg" role="group" aria-label="Rôle">${Object.entries(ROLES).map(([k, r]) => `<button type="button" data-role="${k}" aria-pressed="${k === role}">${r.label}</button>`).join('')}</div>
+      <span class="role-note" id="tRoleNote">${ROLES[role].txt}</span>
+    </div>
+    <div class="field">Modules partagés
+      <div class="checks">${own.map((d) => `<label><input type="checkbox" value="${esc(d.id)}"${has.has(d.id) ? ' checked' : ''}>${esc(d.name)}</label>`).join('')}</div>
+    </div>
+    ${m ? '<button class="btn quiet" data-x="remove" style="color:var(--port);justify-self:start">Retirer de l’équipe</button>' : ''}`,
+  m ? 'Enregistrer' : 'Créer l’accès', async (sub) => {
+    const ids = [...$('dialogHost').querySelectorAll('.checks input:checked')].map((x) => x.value);
+    if (sub?.dataset.x === 'remove') {
+      const { error } = await db.rpc('team_set', { p_user: m.user_id, p_devices: [], p_role: role });
+      if (error) return error.message;
+      removed = true;
+      return true;
+    }
+    if (!ids.length) return 'Choisis au moins un module';
+    if (m) {
+      const { error } = await db.rpc('team_set', { p_user: m.user_id, p_devices: ids, p_role: role });
+      return error ? error.message : true;
+    }
+    const body = { email: $('tEmail').value.trim(), password: $('tPass').value, role, devices: ids };
+    const access_token = (await db.auth.getSession()).data.session?.access_token;
+    const { data, error } = await db.functions.invoke('team', { body: { ...body, access_token } });
+    if (error) return 'Serveur injoignable, réessaie';
+    if (!data?.ok) return data?.error || 'Ajout impossible';
+    created = data.created ? body : false;
+    return true;
+  });
+  for (const b of $('dialogHost').querySelectorAll('[data-role]')) {
+    b.onclick = () => {
+      role = b.dataset.role;
+      for (const x of $('dialogHost').querySelectorAll('[data-role]')) x.setAttribute('aria-pressed', x === b);
+      $('tRoleNote').textContent = ROLES[role].txt;
+    };
+  }
+  if (!m) $('tEmail').focus();
+  if (!await p) return;
+  if (removed) toast(`${m.email} ne voit plus tes modules`);
+  else if (m) toast('Accès mis à jour');
+  else if (created) {
+    await ask({ title: 'Compte créé', text: `Transmets ces identifiants à ton équipier : e-mail ${created.email}, mot de passe ${created.password}. Il se connecte sur cette même page.`, ok: 'C’est noté' });
+  } else toast('Ce membre avait déjà un compte : les modules lui sont partagés');
+  teamDialog();
 }
 
 // ---------- Mode a l'arret ----------
@@ -1140,7 +1244,7 @@ async function updateFirmware(d) {
 
 // ---------- Commandes ----------
 async function onAction(d, act, ds) {
-  if (act === 'decode') return openDecode(d);
+  if (act === 'decode') return isAdmin ? openDecode(d) : undefined;
   if (act === 'vehicle') return changeVehicle(d);
   if (act === 'release') {
     const okd = await ask({ title: 'Retirer ce module ?', text: `${d.name} quittera ton compte. Son historique (positions, alertes) sera effacé et ses réglages remis à zéro. Il pourra être relié à un autre compte avec son code.`, ok: 'Retirer le module', danger: true });
@@ -1153,6 +1257,15 @@ async function onAction(d, act, ds) {
     return refresh();
   }
   if (act === 'back') return showList();
+  if (act === 'leave') {
+    if (!await ask({ title: 'Ne plus suivre ce module ?', text: `${d.name} disparaîtra de ta liste. Son propriétaire pourra te le partager à nouveau.`, ok: 'Ne plus suivre', danger: true })) return;
+    const { error } = await db.rpc('team_leave', { p_device: d.id });
+    if (error) return toast(error.message);
+    toast('Module retiré de ta liste');
+    selected = null;
+    view = 'list';
+    return refresh();
+  }
   if (act === 'rename') {
     const name = await ask({ title: 'Renommer le module', text: 'Ce nom s’affiche dans la liste, sur la carte et dans les alertes.', input: { type: 'text', label: 'Nom', value: d.name, maxlength: 40 }, ok: 'Enregistrer' });
     if (!name || name === d.name) return;
@@ -1566,7 +1679,7 @@ function refreshNow() {
 }
 
 // Fiche d'un module relue apres un contact (dernier contact, mode, position…).
-const DEV_COLS = 'id,name,serial,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m';
+const DEV_COLS = 'id,owner_id,name,serial,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m';
 async function reloadDevice(id) {
   const { data } = await db.from('devices').select(DEV_COLS).eq('id', id).maybeSingle();
   if (!data) return;

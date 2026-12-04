@@ -66,3 +66,22 @@ values ('seadoo-rxpx-2024', 'jetski', 'Sea-Doo', 'RXP-X', '2024', 'profiles/gene
 
 `signals` reprend le format de l'assistant de décodage (`devices.signals`) : décoder
 un boîtier de ce modèle avec l'assistant, puis copier son `signals`.
+
+## Équipe : partager ses modules
+
+Le propriétaire ouvre **Équipe** (liste des modules) puis **Ajouter un membre** :
+e-mail, mot de passe provisoire (proposé, à transmettre), rôle et modules partagés.
+
+| Rôle | Peut faire |
+|---|---|
+| Consultation | carte, données, alertes |
+| Pilotage | + commandes : démarrage, zone, bridage, anti-collision, mode à l'arrêt |
+
+Restent au propriétaire : nom, véhicule, mode suivi/sniffer, retrait du module,
+équipe. Au super-admin : décodage du bus CAN et mise à jour du logiciel.
+Si l'e-mail a déjà un compte NautiX, il reçoit simplement l'accès (son mot de passe
+ne change pas). Le membre peut quitter un partage (« Ne plus suivre ce module »).
+Un module retiré, revendu ou recyclé n'est plus partagé.
+
+Côté serveur : table `device_members` (migration 018), fonction `team` (création
+des comptes, clé service), règles d'accès `sees_device` / `drives_device`.
