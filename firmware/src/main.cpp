@@ -733,6 +733,41 @@ static void goToSleep() {
   esp_deep_sleep_start();
 }
 
+// ---------- Mode test banc (modem + SIM + reseau + GPS, sans serveur) ----------
+#if BENCH_TEST
+static void benchLoop() {
+  Serial.println("# MODE TEST BANC : modem, SIM, reseau, data, GPS (aucun envoi au serveur)");
+  modemPowerOn();
+  while (!modem.testAT(1000)) Serial.println("# attente du modem (~15 s au premier demarrage)...");
+  modem.init();
+  Serial.printf("Modem : %s\n", modem.getModemInfo().c_str());
+  Serial.printf("IMEI  : %s\n", modem.getIMEI().c_str());
+  SimStatus sim = modem.getSimStatus();
+  Serial.printf("SIM   : %s\n", sim == SIM_READY  ? "OK (prete)"
+                               : sim == SIM_LOCKED ? "VERROUILLEE : desactiver le code PIN dans un telephone"
+                                                   : "ABSENTE ou mal inseree");
+  Serial.printf("CCID  : %s\n", modem.getSimCCID().c_str());
+  modem.enableGPS();
+  bool data = false;
+  for (;;) {
+    bool net = modem.isNetworkConnected();
+    Serial.printf("Signal %d/31 | reseau : %s | operateur : %s\n", modem.getSignalQuality(),
+                  net ? "OK" : "en recherche...", modem.getOperator().c_str());
+    if (net && !data) {
+      Serial.printf("Connexion data avec l'APN \"%s\"...\n", APN);
+      data = modem.gprsConnect(APN, APN_USER, APN_PASS);
+      Serial.println(data ? "Data : OK" : "Data : ECHEC (verifier l'APN dans config.h)");
+      if (data) Serial.printf("Adresse IP : %s\n", modem.getLocalIP().c_str());
+    }
+    float lat = 0, lon = 0;
+    if (modem.getGPS(&lat, &lon)) Serial.printf("GPS : %.6f, %.6f\n", lat, lon);
+    else Serial.println("GPS : pas encore de position (antenne GPS vers le ciel, pres d'une fenetre)");
+    Serial.println("----");
+    delay(5000);
+  }
+}
+#endif
+
 // ---------- Programme principal ----------
 void setup() {
   Serial.begin(115200);
@@ -748,6 +783,10 @@ void setup() {
   relayWrite(prefs.getBool("inhibit", false));
 
   if (!canStart()) Serial.println("Echec demarrage CAN");
+
+#if BENCH_TEST
+  benchLoop();
+#endif
 
 #if SNIFFER_MODE
   snifferLoop();

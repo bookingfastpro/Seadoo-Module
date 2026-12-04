@@ -43,6 +43,11 @@
 #define MQTT_PUBLISH_MS 1000                            // navigation : un point par seconde
 
 // ---------- Mode ----------
+// 1 = mode TEST BANC : verifie modem, carte SIM, reseau 4G, connexion data et GPS,
+//     sans jet-ski ni serveur. Affiche l'etat toutes les 5 s sur le port serie.
+//     Prioritaire sur les autres modes. Remettre a 0 ensuite.
+#define BENCH_TEST 0
+
 // 1 = mode sniffer : enregistre toutes les trames CAN sur la carte SD + port serie,
 //     sans modem. A utiliser en premier pour decoder le bus (docs/02-bus-can.md).
 // 0 = mode tracker normal.
