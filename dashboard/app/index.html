@@ -213,6 +213,23 @@
   .cmd.alert span { color: var(--port); font-weight: 600; }
   .cmd.wait span { color: var(--amber); }
   .cmd:disabled { opacity: .5; cursor: default; }
+  /* Commandes principales : compactes, avec icone */
+  .cmds.quick { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cmd.q { min-height: 0; padding: 10px 10px 9px; gap: 2px; justify-items: start; }
+  .cmd.q svg { width: 20px; height: 20px; color: var(--ink-2); margin-bottom: 4px; }
+  .cmd.q.on svg { color: #1F7A55; }
+  .cmd.q.alert svg { color: var(--port); }
+  .cmd.q b { font-size: 13px; }
+  .cmd.q span { font-size: 12.5px; }
+  /* Reglages du boitier : menu deroulant */
+  details.more { margin-top: 10px; border: 1.5px solid var(--rule); border-radius: var(--r-ctl); background: #fff; }
+  details.more > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 12px 14px; font-weight: 600; font-size: 14px; }
+  details.more > summary::-webkit-details-marker { display: none; }
+  details.more > summary svg { width: 20px; height: 20px; color: var(--ink-2); }
+  details.more > summary small { margin-left: auto; color: var(--ink-3); font-weight: 500; font-size: 12.5px; }
+  details.more > summary::after { content: ''; width: 8px; height: 8px; border-right: 2px solid var(--ink-2); border-bottom: 2px solid var(--ink-2); transform: rotate(45deg); margin: -4px 2px 0 4px; transition: transform .25s var(--ease); }
+  details.more[open] > summary::after { transform: rotate(-135deg); margin-top: 4px; }
+  details.more > .cmds { padding: 0 10px 10px; }
   .opts { display: grid; gap: 8px; }
   .opt[aria-pressed="true"] { border-color: var(--lagoon); box-shadow: 0 0 0 3px rgba(11, 122, 140, .18); }
   .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 2px 8px rgba(14, 42, 59, .14); }
@@ -234,7 +251,8 @@
   #map.picking, #map.picking .leaflet-interactive { cursor: crosshair; }
   .zone-row .mod-name { font-size: 20px; }
   .hist-cta { margin-top: 18px; width: 100%; justify-content: space-between; min-height: 56px; padding: 0 18px; }
-  .hist-cta > span { display: flex; align-items: center; gap: 10px; }
+  .hist-cta > span { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .hist-cta small { text-align: right; }
   .hist-cta small { font-weight: 500; color: var(--ink-3); }
   .ride-row .mod-name { font-size: 20px; }
   .ride-row .mod-side .big { font-size: 30px; }
@@ -489,6 +507,7 @@ let isAdmin = false, catalog = null;
 let me = null, shareRole = {};   // mon compte ; role sur les modules partages avec moi
 let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné ; 'rides' : ses balades ; 'ride' : une balade
 let ridesCache = [], rideSel = null;
+let moreOpen = false;   // menu « Reglages du boitier » ouvert
 let zonesCache = [], zoneLayers = {};
 
 // ---------- Petites aides ----------
@@ -546,6 +565,9 @@ const ICON = {
   route: '<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/>',
   speed: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
   home: '<path d="M4 21V10l8-6 8 6v11"/><path d="M9 21v-6h6v6"/>',
+  power: '<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
+  radar: '<circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
   zone: '<path d="M4 6l7-3 9 4-2 11-8 3-6-6z"/><path d="M8 9l8 8M16 9l-8 8"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
   wave: '<path d="M2 15c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/><path d="M2 19c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/><path d="M7 11l3-6 4 4 3-2"/>',
@@ -727,14 +749,19 @@ function renderPanel() {
     <button class="btn line hist-cta" data-act="rides"><span>${svg('route')}Historique des balades</span><small>${hasHomes() ? '' : 'pas de point de départ'}</small></button>
 
     ${role === 'viewer' ? '' : `<h2 class="sec">Commandes</h2>
-    <div class="cmds">
-      ${cmd('inhibit', 'Démarrage', (d.start_inhibit ? 'Bloqué' : 'Autorisé') + (inhibitPending ? ' · au prochain contact' : ''), (d.start_inhibit ? 'alert' : 'on') + (inhibitPending ? ' wait' : ''))}
-      ${cmd('collide', 'Anti-collision', `${fmt(d.collision_radius_m)} m`)}
-      ${cmd('limit', 'Bridage', d.speed_limit ? 'Activé' : 'Désactivé', d.speed_limit ? 'alert' : '')}
-      ${cmd('sleeppick', 'À l’arrêt', SLEEP_MODES[sleepOf(d)].label)}
-      ${owner ? cmd('mode', 'Mode', (d.mode === 'sniffer' ? 'Sniffer' : 'Suivi') + (modePending ? ' · au prochain contact' : ''), modePending ? 'wait' : '', `data-mode="${d.mode === 'sniffer' ? 'tracker' : 'sniffer'}"`) : ''}
-      ${isAdmin ? firmwareCtl(d) : ''}
-    </div>`}
+    <div class="cmds quick">
+      ${qcmd('inhibit', 'power', 'Démarrage', d.start_inhibit ? 'Bloqué' : 'Autorisé', (d.start_inhibit ? 'alert' : 'on') + (inhibitPending ? ' wait' : ''), inhibitPending ? 'title="Changement envoyé, appliqué au prochain contact"' : '')}
+      ${qcmd('collide', 'radar', 'Anti-collision', `${fmt(d.collision_radius_m)} m`)}
+      ${qcmd('limit', 'speed', 'Bridage', d.speed_limit ? 'Activé' : 'Désactivé', d.speed_limit ? 'alert' : '')}
+    </div>
+    <details class="more"${moreOpen ? ' open' : ''}>
+      <summary>${svg('gear')}Réglages du boîtier<small>${SLEEP_MODES[sleepOf(d)].label}${owner ? ` · ${d.mode === 'sniffer' ? 'Sniffer' : 'Suivi'}` : ''}</small></summary>
+      <div class="cmds">
+        ${cmd('sleeppick', 'À l’arrêt', SLEEP_MODES[sleepOf(d)].label)}
+        ${owner ? cmd('mode', 'Mode', (d.mode === 'sniffer' ? 'Sniffer' : 'Suivi') + (modePending ? ' · au prochain contact' : ''), modePending ? 'wait' : '', `data-mode="${d.mode === 'sniffer' ? 'tracker' : 'sniffer'}"`) : ''}
+        ${isAdmin ? firmwareCtl(d) : ''}
+      </div>
+    </details>`}
     ${isAdmin ? `<button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button>` : ''}
 
     ${isAdmin ? `<h2 class="sec">État du boîtier</h2>
@@ -748,6 +775,8 @@ function renderPanel() {
   `;
   $('panelBody').scrollTop = keepScroll;
   for (const el of $('panelBody').querySelectorAll('[data-act]')) el.onclick = () => onAction(d, el.dataset.act, el.dataset);
+  const more = $('panelBody').querySelector('details.more');
+  if (more) more.ontoggle = () => { moreOpen = more.open; };
   const ib = $('installBtn');
   if (ib) ib.onclick = installApp;
   // L'aiguille part de la valeur affichée précédemment (pas de balayage à chaque rafraîchissement).
@@ -1558,6 +1587,8 @@ async function editZone(id) {
 }
 
 // ---------- Bouton de commande ----------
+const qcmd = (act, icon, title, state, cls = '', extra = '') =>
+  `<button class="cmd q ${cls}" data-act="${act}" ${extra}>${svg(icon)}<b>${title}</b><span>${state}</span></button>`;
 const cmd = (act, title, state, cls = '', extra = '') =>
   `<button class="cmd ${cls}" data-act="${act}" ${extra}><b>${title}</b><span>${state}</span></button>`;
 
