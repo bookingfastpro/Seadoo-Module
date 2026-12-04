@@ -143,6 +143,10 @@ enum { LIGHT_NONE = 0, LIGHT_ENGINE = 1, LIGHT_TIMER = 2 };
 static uint8_t bootLightWake = LIGHT_NONE;   // lu au demarrage, ou au reveil de veille legere
 static uint32_t wakeMs = 0;                  // dernier demarrage ou reveil (millis)
 static bool inPlaceWake = false;             // reveil de veille legere sans redemarrage
+// Economie d'accu : reveils de la minuterie sans fix GPS d'affilee (jet-ski a l'abri).
+RTC_DATA_ATTR static uint8_t gpsMissStreak = 0;
+static uint32_t fixWaitMaxMs = 0;            // duree d'attente du GPS pour ce reveil
+static bool fixWaitTimer = false;            // attente lancee par un reveil de la minuterie
 
 static void wakeStateInit() {
   if (wakeState.magic != WAKE_MAGIC) wakeState = {WAKE_MAGIC, LIGHT_NONE, false};
@@ -1599,6 +1603,7 @@ static void sampleGps() {
   last = millis();
   float la, lo, sp;
   if (!modem.getGPS(&la, &lo, &sp)) return;
+  gpsMissStreak = 0;
   sp *= KNOTS_TO_KMH;
 #if COLLISION_ENABLE
   collisionSetOwn(la, lo, sp / 3.6f);
@@ -2420,6 +2425,11 @@ void loop() {
 
   bool alive = canAlive();
   uint32_t now = millis();
+  // Economie d'accu : processeur a 80 MHz quand le jet-ski est arrete (le boitier vit sur
+  // son accu), pleine vitesse quand il tourne (alimente par le jet-ski).
+  static int cpuMhz = 0;
+  int wantMhz = alive ? 240 : 80;
+  if (wantMhz != cpuMhz) { setCpuFrequencyMhz(wantMhz); cpuMhz = wantMhz; }
 
 #if TRANSPORT_MQTT
   if (modemReady && mqtt.connected()) mqtt.loop();   // traite les consignes entrantes
@@ -2435,7 +2445,18 @@ void loop() {
     // Moteur arrete et pas encore de fix : on reste eveille pour envoyer la position.
     bool first = !reportedOnce;
     sendReport(false);
-    if (first && !alive && !lastFixOk) { fixPending = true; fixWaitStart = millis(); }
+    if (first && !alive && !lastFixOk) {
+      fixPending = true;
+      fixWaitStart = millis();
+      // Reveil de la minuterie (jet-ski gare) : le GPS a ete coupe moins d'une heure, il
+      // retrouve sa position en quelques secondes s'il voit le ciel. On n'attend donc que
+      // 25 s, et 6 s seulement apres deux echecs d'affilee (jet-ski sous abri) : c'etait
+      // la plus grosse depense de l'accu a l'arret. Mise sous tension : 90 s comme avant.
+      fixWaitTimer = inPlaceWake ? bootLightWake == LIGHT_TIMER
+                                 : esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
+      fixWaitMaxMs = !fixWaitTimer ? (uint32_t)GPS_FIX_TIMEOUT_S * 1000UL
+                   : gpsMissStreak >= 2 ? 6000UL : 25000UL;
+    }
     reportedOnce = true;
     lastReportMs = millis();
     lastLiveSendMs = lastReportMs;
@@ -2450,15 +2471,18 @@ void loop() {
   if (!alive && fixPending) {
     // En attente du GPS (2 s entre deux essais) : la position part des qu'il capte.
     static uint32_t lastTry = 0;
-    if (now - fixWaitStart > (uint32_t)GPS_FIX_TIMEOUT_S * 1000UL) {
+    if (now - fixWaitStart > fixWaitMaxMs) {
       fixPending = false;
-      Serial.println("# Pas de fix GPS : position approchee par la 4G seulement");
+      if (fixWaitTimer && gpsMissStreak < 255) gpsMissStreak++;
+      Serial.printf("# Pas de fix GPS en %lu s : position approchee par la 4G seulement\n",
+                    (unsigned long)(fixWaitMaxMs / 1000));
     } else if (now - lastTry > 2000) {
       lastTry = now;
       float la, lo;
       if (modemReady && modem.getGPS(&la, &lo)) {
         sendReport(false);
         fixPending = false;
+        gpsMissStreak = 0;
         Serial.printf("# Position envoyee (fix en %lu s)\n", (unsigned long)((millis() - fixWaitStart) / 1000));
       }
     }

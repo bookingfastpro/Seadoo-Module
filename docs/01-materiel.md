@@ -92,6 +92,16 @@ sur la batterie du jet-ski. L'autonomie dépend du courant en sommeil et du
 nombre de réveils : **la mesurer** (relever la tension de l'accu sur quelques
 jours). Espacer les réveils pour tenir plus longtemps.
 
+Économies faites dans le logiciel (jet-ski arrêté, sur l'accu) :
+
+- **GPS aux réveils** : c'était la plus grosse dépense (jusqu'à 90 s d'attente à ~100 mA
+  toutes les 30 min, pour rien sous un abri). Aux réveils de la minuterie, le boîtier
+  n'attend plus le GPS que 25 s (il retrouve sa position en quelques secondes s'il voit
+  le ciel), et 6 s seulement après deux échecs d'affilée. Mise sous tension : 90 s.
+- **Processeur à 80 MHz** jet-ski arrêté (240 MHz quand il tourne).
+- Jet-ski en marche, le boîtier est alimenté par la prise diag : pas de limite, les
+  données partent à pleine vitesse (régime et position chaque seconde).
+
 - Accu Li-ion : éviter de laisser le jet-ski en plein soleil bâché sur de longues
   périodes (au-delà de 60 °C dans la coque, l'accu vieillit vite).
 - Hivernage : retirer l'accu ou mettre l'interrupteur de la carte sur OFF.
