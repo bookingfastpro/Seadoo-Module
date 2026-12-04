@@ -113,6 +113,7 @@
   .rename { flex: none; width: 40px; height: 40px; border-radius: 12px; border: 1.5px solid var(--rule); background: transparent; color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
   .rename:hover { color: var(--ink); border-color: var(--ink-2); }
   .rename svg { width: 18px; height: 18px; }
+  .craft-acts { display: flex; gap: 6px; flex: none; }
   .empty { margin-top: 18px; padding: 20px; border-radius: 18px; background: #F1F5F4; border: 1.5px dashed var(--rule); color: var(--ink-2); }
   .topbar .spacer { flex: 1; }
   .live { display: inline-flex; align-items: center; gap: 7px; background: var(--surface); box-shadow: var(--shadow); border-radius: 999px;
@@ -762,7 +763,9 @@ function renderPanel() {
   $('panelBody').innerHTML = `
     <button class="btn quiet back" data-act="back">${svg('back')}Tous les modules</button>
     <section class="craft">
-      <div class="craft-title"><h1>${esc(d.name)}</h1>${owner ? `<button class="rename" data-act="rename" title="Renommer" aria-label="Renommer ${esc(d.name)}">${svg('edit')}</button>` : ''}</div>
+      <div class="craft-title"><h1>${esc(d.name)}</h1><div class="craft-acts">
+        <button class="rename" data-act="rides" title="Historique des balades" aria-label="Historique des balades">${svg('route')}</button>
+        ${owner ? `<button class="rename" data-act="rename" title="Renommer" aria-label="Renommer ${esc(d.name)}">${svg('edit')}</button>` : ''}</div></div>
       <div class="craft-id">${d.vehicle_make ? `${esc(d.vehicle_make)} ${esc(d.vehicle_model || '')} ${esc(d.vehicle_year || '')} · ` : ''}N° ${esc(d.serial || d.id)}${owner ? ' · <button class="linkish" data-act="vehicle">Changer de véhicule</button>' : ''}</div>
       <div class="craft-meta">
         <span class="chip ${on.level}"><span class="led"></span>${on.label}</span>
@@ -784,7 +787,6 @@ function renderPanel() {
       <div class="gauge-row">${svg('batt')}<span class="lbl">Batterie</span><span class="num"${batt && t.batt_v == null ? ` title="Relevé ${ago(batt.ts)}"` : ''}>${batt == null ? '—' : fmt(batt.batt_v, 1) + ' V'}</span></div>
     </div>
 
-    <button class="btn line hist-cta" data-act="rides"><span>${svg('route')}Historique des balades</span><small>${hasHomes() ? '' : 'pas de point de départ'}</small></button>
 
     ${role === 'viewer' ? '' : `<h2 class="sec">Commandes</h2>
     <div class="cmds quick">
