@@ -154,6 +154,7 @@
   .tile-top svg { width: 18px; height: 18px; }
   .tile .val { font-weight: 600; font-size: 16px; display: flex; align-items: center; gap: 7px; }
   .tile .det { font-size: 12.5px; color: var(--ink-2); line-height: 1.35; overflow-wrap: anywhere; }
+  .tile.wide { grid-column: 1 / -1; }
   .tile.ok { border-color: #CBE6D8; } .tile.warn { border-color: #F3DDB0; } .tile.bad { border-color: #F2C7C1; }
   .tile .led { width: 9px; height: 9px; border-radius: 50%; background: var(--ink-3); flex: none; }
   .tile.ok .led { background: var(--starboard); } .tile.warn .led { background: var(--amber); } .tile.bad .led { background: var(--port); }
@@ -500,7 +501,21 @@ function healthTiles(d, t, lastFixTs) {
   else if (frames === 0 && errs > 0) can = tile('can', 'Bus CAN', 'bad', 'Erreurs', `${fmt(errs)} erreurs : vérifie CAN-H / CAN-L ou le débit`);
   else can = tile('can', 'Bus CAN', '', 'Silencieux', frames > 0 ? 'Jet-ski éteint' : 'Jet-ski éteint ou boîtier non branché');
 
-  return `<div class="health">${box}${net}${gps}${can}</div>`;
+  return `<div class="health">${box}${net}${gps}${can}${boxBatteryTile(t)}</div>`;
+}
+
+// Accu 18650 du boîtier : sans lui, le boîtier ne démarre pas sur la prise du jet-ski.
+function boxBatteryTile(t) {
+  const v = t.box_batt_v;
+  if (v == null) return `<div class="tile wide"><div class="tile-top"><span>Accu du boîtier</span>${svg('batt')}</div><div class="val"><span class="led"></span>Pas encore mesuré</div><div class="det">Disponible après la mise à jour du boîtier.</div></div>`;
+  if (v < 1) return `<div class="tile wide bad"><div class="tile-top"><span>Accu du boîtier</span>${svg('batt')}</div><div class="val"><span class="led"></span>Absent ou mort</div><div class="det">Aucune tension mesurée. Sans accu, le boîtier ne démarre pas sur la prise du jet-ski : vérifie qu'il est bien en place, sinon remplace-le.</div></div>`;
+  const pct = Math.round(Math.min(100, Math.max(0, (v - 3.3) / (4.2 - 3.3) * 100)));
+  const level = v >= 3.7 ? 'ok' : v >= 3.45 ? 'warn' : 'bad';
+  const advice = level === 'bad' ? 'À recharger ou remplacer rapidement.' : level === 'warn' ? 'Il faudra le recharger bientôt.' : '';
+  return `<div class="tile wide ${level}"><div class="tile-top"><span>Accu du boîtier</span>${svg('batt')}</div>
+    <div class="val"><span class="led"></span>${fmt(v, 2)} V<span class="muted small" style="font-weight:500">environ ${pct} %</span></div>
+    <div class="fuel-bar" style="margin:6px 0 2px"><i class="${level === 'bad' ? 'low' : ''}" style="width:${pct}%"></i></div>
+    ${advice ? `<div class="det">${advice}</div>` : ''}</div>`;
 }
 
 // ---------- Console : compte-tours + vitesse ----------
@@ -634,6 +649,7 @@ function renderList() {
           <span class="chip ${t.fix ? 'ok' : 'warn'}"><span class="led"></span>${pos}</span>
           ${sniff ? '<span class="chip sniff">Sniffer</span>' : ''}
           ${d.outside_geofence ? '<span class="chip alert">Hors zone</span>' : ''}
+          ${d.box_batt_low ? '<span class="chip alert">Accu faible</span>' : ''}
         </div>
       </span>
       <span class="mod-side">${moving ? `<span class="big num">${fmt(speed)}</span><span class="unit">km/h</span>` : svg('next')}</span>
@@ -761,7 +777,7 @@ async function drawSelected() {
 // ---------- Données ----------
 async function refresh() {
   const { data, error } = await db.from('devices')
-    .select('id,name,mode,current_mode,parked_interval_s,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
+    .select('id,name,mode,current_mode,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
     .order('name');
   if (error) { $('panelBody').innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
   devices = data || [];

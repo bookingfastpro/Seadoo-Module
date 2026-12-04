@@ -125,11 +125,38 @@ Deno.serve(async (req) => {
     can_errors: num(p.can_errors),
     can_missed: num(p.can_missed),
     uptime_s: num(p.uptime_s),
+    box_batt_v: num(p.box_batt_v),
+    reset_reason: typeof p.reset_reason === "string" ? p.reset_reason.slice(0, 40) : null,
     cell_lat: cellLoc?.lat ?? null,
     cell_lon: cellLoc?.lon ?? null,
     cell_acc: cellLoc?.acc ?? null,
   });
   if (error) return new Response(error.message, { status: 500 });
+
+  // Accu du boitier : alerte au passage sous 3,45 V, fin d'alerte au-dessus de 3,7 V.
+  const boxV = num(p.box_batt_v);
+  let boxLow = dev.box_batt_low === true;
+  if (boxV !== null && boxV > 1) {               // < 1 V : mesure absente (accu retire)
+    if (!boxLow && boxV < 3.45) {
+      boxLow = true;
+      await supabase.from("alerts").insert({ device_id: dev.id, kind: "box_battery_low",
+        message: `Accu du boîtier ${dev.name} faible (${boxV.toFixed(2)} V) : à recharger ou remplacer` });
+    } else if (boxLow && boxV > 3.7) {
+      boxLow = false;
+      await supabase.from("alerts").insert({ device_id: dev.id, kind: "box_battery_ok",
+        message: `Accu du boîtier ${dev.name} rechargé (${boxV.toFixed(2)} V)` });
+    }
+  }
+  if (p.reset_reason === "chute de tension") {
+    // Une seule alerte par redemarrage : le boitier envoie la raison pendant 10 min.
+    const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const { count } = await supabase.from("alerts").select("id", { count: "exact", head: true })
+      .eq("device_id", dev.id).eq("kind", "brownout").gte("ts", since);
+    if (!count) {
+      await supabase.from("alerts").insert({ device_id: dev.id, kind: "brownout",
+        message: `${dev.name} a redémarré après une chute de tension : vérifier l'accu du boîtier` });
+    }
+  }
 
   // Cloture virtuelle : alerte au franchissement uniquement (pas a chaque point).
   let outside = dev.outside_geofence as boolean;
@@ -156,6 +183,7 @@ Deno.serve(async (req) => {
   };
   // Le sniffer ne rapporte pas l'etat du relais : on ne l'ecrase pas.
   if (typeof p.inhibit_active === "boolean") update.inhibit_active = p.inhibit_active;
+  update.box_batt_low = boxLow;
   if (cellLoc) {
     update.last_cell_key = cellLoc.key;
     update.last_cell_lat = cellLoc.lat;

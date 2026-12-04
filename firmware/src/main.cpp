@@ -90,6 +90,29 @@ static uint32_t parkedIntervalS = PARKED_INTERVAL_S;
 static bool snifferMode = SNIFFER_MODE;
 // Le SIM7600 donne la vitesse GPS en noeuds (TinyGSM : "Speed Over Ground. Unit is knots").
 static constexpr float KNOTS_TO_KMH = 1.852f;
+
+// ---------- Diagnostic d'alimentation (carte LilyGO T-SIM7600) ----------
+// La carte mesure son accu 18650 derriere un pont diviseur par 2.
+// Sur la carte v1.3, l'accu est mesure sur IO35 (schema LilyGO T54_V1.3). L'entree
+// solaire n'est pas mesuree : sa broche n'est pas la meme selon les versions.
+#define BOARD_BAT_ADC   35
+static float boardVolts(int pin) {
+  uint32_t mv = 0;
+  for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(pin);
+  return (mv / 8) * 2 / 1000.0f;
+}
+static const char *resetReasonText() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:   return "mise sous tension";
+    case ESP_RST_BROWNOUT:  return "chute de tension";
+    case ESP_RST_DEEPSLEEP: return "reveil";
+    case ESP_RST_SW:        return "redemarrage logiciel";
+    case ESP_RST_PANIC:     return "plantage";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "chien de garde";
+    case ESP_RST_EXT:       return "bouton reset";
+    default:                return "inconnue";
+  }
+}
 static int gpsSatsUsed = -1, gpsSatsView = -1;      // derniere lecture GNSS (-1 = inconnu)
 
 // ---------- CAN ----------
@@ -469,6 +492,11 @@ static void snifferLoop() {
       twai_status_info_t st;
       twai_get_status_info(&st);
       // Beaucoup d'erreurs et 0 trame = mauvais debit (essayer 250) ou CAN-H/CAN-L inverses.
+      Serial.printf("# accu du boitier : %.2f V\n", boardVolts(BOARD_BAT_ADC));
+      // Controle de la broche de mesure : selon la version de la carte, l'accu peut etre
+      // relie a une autre entree. Avec un accu charge, la bonne affiche ~4 V.
+      Serial.printf("# adc x2 : io34 %.2f  io35 %.2f  io36 %.2f  io39 %.2f\n", boardVolts(34), boardVolts(35),
+                    boardVolts(36), boardVolts(39));
       Serial.printf("# trames=%lu erreurs_bus=%lu perdues=%lu\n", (unsigned long)canFrameCount,
                     (unsigned long)st.bus_error_count, (unsigned long)st.rx_missed_count);
       digitalWrite(LED_PIN, !digitalRead(LED_PIN));
@@ -990,6 +1018,11 @@ static void addCellLocation(JsonDocument &doc, bool gpsFix) {
 // Etat du boitier ajoute a chaque envoi (tableau de bord : 4G, GPS, bus CAN).
 static void addStatus(JsonDocument &doc) {
   doc["uptime_s"] = millis() / 1000;
+  // Accu 18650 du boitier : c'est lui qui le fait vivre contact coupe. Avec l'USB ou le
+  // jet-ski branche, la mesure inclut la tension de charge.
+  doc["box_batt_v"] = serialized(String(boardVolts(BOARD_BAT_ADC), 2));
+  // Raison du dernier demarrage, envoyee tant que le boitier tourne depuis moins de 10 min.
+  if (millis() < 600000UL) doc["reset_reason"] = resetReasonText();
   doc["can_frames"] = canFrameCount;
   twai_status_info_t st;
   if (twai_get_status_info(&st) == ESP_OK) {
@@ -1362,6 +1395,7 @@ void setup() {
   loadSignals();
   snifferMode = prefs.getBool("sniffer", SNIFFER_MODE);
   Serial.printf("Mode : %s\n", snifferMode ? "sniffer" : "suivi");
+  Serial.printf("Demarrage : %s | accu du boitier %.2f V\n", resetReasonText(), boardVolts(BOARD_BAT_ADC));
 
   if (!canStart()) Serial.println("Echec demarrage CAN");
 
