@@ -85,3 +85,24 @@ Un module retiré, revendu ou recyclé n'est plus partagé.
 
 Côté serveur : table `device_members` (migration 018), fonction `team` (création
 des comptes, clé service), règles d'accès `sees_device` / `drives_device`.
+
+## Balades : point de départ et historique
+
+Le propriétaire pose un **point de départ** (Commandes → Point de départ) : un cercle
+sur la position actuelle du jet-ski (100 m par défaut, de 20 à 5000 m).
+
+- Le jet-ski **sort du cercle** (avec 10 m de marge) : une balade commence, à partir
+  du dernier point vu dans le cercle.
+- Il **revient dans le cercle** : la balade se termine. Son tracé et ses chiffres
+  (durée, distance, vitesses moyenne et max, régime max, carburant consommé, heures
+  moteur) sont enregistrés dans `rides`.
+- Moins d'une minute ou de 150 m : c'est le GPS qui a tremblé au bord, la balade est
+  ignorée.
+- Point de départ déplacé, modifié ou retiré : la balade en cours se termine.
+
+La carte n'affiche plus de tracé permanent : on choisit une balade dans
+**Historique des balades** (fiche du module) pour voir son tracé. Une balade en cours
+se suit en direct. Le propriétaire peut supprimer une balade.
+
+Côté serveur, tout se fait dans la base à chaque point GPS reçu (déclencheur
+`rides_on_point` sur `telemetry`, migration 019) : rien à changer dans le boîtier.

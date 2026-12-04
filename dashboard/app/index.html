@@ -224,6 +224,13 @@
   .alerts li { display: grid; grid-template-columns: 1fr auto; gap: 10px; font-size: 14px; padding: 10px 12px; background: #fff; border-radius: 12px; border: 1.5px solid #E2EBE8; }
   .alerts time { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
   .empty-note { color: var(--ink-3); font-size: 14px; }
+  .hist-cta { margin-top: 18px; width: 100%; justify-content: space-between; min-height: 56px; padding: 0 18px; }
+  .hist-cta > span { display: flex; align-items: center; gap: 10px; }
+  .hist-cta small { font-weight: 500; color: var(--ink-3); }
+  .ride-row .mod-name { font-size: 20px; }
+  .ride-row .mod-side .big { font-size: 30px; }
+  .ride-head h1 { font-family: var(--display); font-weight: 800; font-size: 34px; line-height: 1; margin: 0; }
+  .ride-head p { margin: 6px 0 0; color: var(--ink-2); }
   .install { margin-top: 26px; display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: #fff; border: 1.5px solid #E2EBE8; }
   .install img { border-radius: 12px; display: block; }
   .install b { display: block; font-weight: 600; }
@@ -470,7 +477,8 @@ let heading = {}, headFrom = {};   // cap de marche (degres) et point de depart 
 let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, lastTemp = {}, lastFuel = {}, alertsCache = [];
 let isAdmin = false, catalog = null;
 let me = null, shareRole = {};   // mon compte ; role sur les modules partages avec moi
-let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné
+let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné ; 'rides' : ses balades ; 'ride' : une balade
+let ridesCache = [], rideSel = null, homes = {};
 
 // ---------- Petites aides ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -524,6 +532,9 @@ const ICON = {
   batt: '<rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  route: '<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/>',
+  speed: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
+  home: '<path d="M4 21V10l8-6 8 6v11"/><path d="M9 21v-6h6v6"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
   wave: '<path d="M2 15c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/><path d="M2 19c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/><path d="M7 11l3-6 4 4 3-2"/>',
 };
@@ -661,6 +672,8 @@ function consoleBlock(d, t) {
 function renderPanel() {
   const d = devices.find((x) => x.id === selected);
   if (view === 'list' || !d) return renderList();
+  if (view === 'rides') return renderRides(d);
+  if (view === 'ride') return renderRide(d);
   const t = latest[d.id] || {};
   const hours = t.engine_hours != null ? t : lastHours[d.id];
   const batt = t.batt_v != null ? t : lastBatt[d.id];
@@ -699,6 +712,8 @@ function renderPanel() {
       <div class="gauge-row">${svg('batt')}<span class="lbl">Batterie</span><span class="num"${batt && t.batt_v == null ? ` title="Relevé ${ago(batt.ts)}"` : ''}>${batt == null ? '—' : fmt(batt.batt_v, 1) + ' V'}</span></div>
     </div>
 
+    <button class="btn line hist-cta" data-act="rides"><span>${svg('route')}Historique des balades</span><small>${d.home_radius_m ? '' : 'pas de point de départ'}</small></button>
+
     ${role === 'viewer' ? '' : `<h2 class="sec">Commandes</h2>
     <div class="cmds">
       ${cmd('inhibit', 'Démarrage', (d.start_inhibit ? 'Bloqué' : 'Autorisé') + (inhibitPending ? ' · au prochain contact' : ''), (d.start_inhibit ? 'alert' : 'on') + (inhibitPending ? ' wait' : ''))}
@@ -706,6 +721,7 @@ function renderPanel() {
       ${cmd('collide', 'Anti-collision', `${fmt(d.collision_radius_m)} m`)}
       ${cmd('limit', 'Bridage', d.speed_limit ? 'Activé' : 'Désactivé', d.speed_limit ? 'alert' : '')}
       ${cmd('sleeppick', 'À l’arrêt', SLEEP_MODES[sleepOf(d)].label)}
+      ${owner ? cmd('home', 'Point de départ', d.home_radius_m ? `Cercle de ${fmt(d.home_radius_m)} m` : 'Aucun', d.home_radius_m ? 'on' : '') : ''}
       ${owner ? cmd('mode', 'Mode', (d.mode === 'sniffer' ? 'Sniffer' : 'Suivi') + (modePending ? ' · au prochain contact' : ''), modePending ? 'wait' : '', `data-mode="${d.mode === 'sniffer' ? 'tracker' : 'sniffer'}"`) : ''}
       ${isAdmin ? firmwareCtl(d) : ''}
     </div>`}
@@ -840,38 +856,39 @@ function drawMarkers() {
       markers[d.id].setLatLng(ll).setIcon(markerIcon(d, cls));
       drawCollCircle(d.id, ll);
     }
+    drawHome(d);
   }
 }
 
 // Le panneau couvre une partie de la carte : on décale le cadrage pour garder le jet-ski visible.
 function fitPad() { return window.innerWidth > 820 ? { paddingTopLeft: [440, 80], paddingBottomRight: [40, 40] } : { paddingTopLeft: [20, 80], paddingBottomRight: [20, 250] }; }
 
-// Trace des 24 h : chargee une fois par module ouvert, puis prolongee point par point
-// en direct (onTelemetry). La zone, elle, est redessinee a chaque fois (c'est leger).
+// Pas de trace permanent : seul le trace de la balade choisie (Historique) s'affiche.
+// La zone autorisee du module ouvert est redessinee a chaque fois (c'est leger).
 let trackFor;   // undefined au depart : le premier affichage cadre la flotte
-async function drawSelected(force = false) {
+async function drawSelected() {
   const d = devices.find((x) => x.id === selected);
   if (zone) zone.remove();
   zone = null;
+  if (view !== 'ride' && track) { track.remove(); track = null; }
   const key = view === 'list' || !d ? null : d.id;
-  if (force || key !== trackFor) {
-    if (track) track.remove();
-    track = null;
+  if (key !== trackFor) {
     trackFor = key;
     if (!key) return fitFleet();
-    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-    const r = await db.from('telemetry').select('lat,lon').eq('device_id', d.id).eq('fix', true)
-      .gte('ts', since).order('ts', { ascending: true }).limit(5000);
-    if (trackFor !== key) return;           // un autre module a ete ouvert entre-temps
-    const pts = (r.data || []).map((p) => [p.lat, p.lon]);
-    track = L.polyline(pts, { color: '#0B7A8C', weight: 4, opacity: .85, lineJoin: 'round' }).addTo(map);
   }
   if (!key) return;
   if (d.geofence_radius_m) zone = L.circle([d.geofence_lat, d.geofence_lon], { radius: d.geofence_radius_m, color: '#0E2A3B', weight: 2, dashArray: '10 8', fill: false }).addTo(map);
-  if (d.last_lat != null && !mapCentered) {
+  if (d.last_lat != null && !mapCentered && view !== 'ride') {
     map.fitBounds(L.latLng(d.last_lat, d.last_lon).toBounds(1500), { maxZoom: 15, ...fitPad() });
     mapCentered = true;
   }
+}
+// Point de depart de chaque module : cercle plein clair (la balade commence en sortant).
+function drawHome(d) {
+  if (d.home_radius_m == null) { if (homes[d.id]) { homes[d.id].remove(); delete homes[d.id]; } return; }
+  const ll = [d.home_lat, d.home_lon];
+  if (!homes[d.id]) homes[d.id] = L.circle(ll, { radius: d.home_radius_m, color: '#0B7A8C', weight: 2, fillColor: '#0B7A8C', fillOpacity: .1, interactive: false }).addTo(map);
+  homes[d.id].setLatLng(ll).setRadius(d.home_radius_m);
 }
 
 // ---------- Données ----------
@@ -1142,6 +1159,155 @@ async function memberForm(m) {
   teamDialog();
 }
 
+// ---------- Balades ----------
+const RIDE_COLS = 'id,started_at,ended_at,distance_m,max_kmh,avg_kmh,max_rpm,fuel_start,fuel_end,hours_start,hours_end';
+const durTxt = (s) => {
+  const m = Math.max(1, Math.round(s / 60));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+};
+const kmTxt = (m) => m == null ? '—' : m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
+const dayTxt = (ts) => new Date(ts).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+const hourTxt = (ts) => new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+async function openRides(d, dir = 'fwd') {
+  const { data, error } = await db.from('rides').select(RIDE_COLS).eq('device_id', d.id).order('started_at', { ascending: false }).limit(60);
+  if (error) return toast(error.message);
+  ridesCache = data || [];
+  view = 'rides';
+  rideSel = null;
+  mapCentered = false;
+  $('panelBody').scrollTop = 0;
+  renderPanel();
+  animateView(dir);
+  drawSelected();
+}
+function renderRides(d) {
+  const items = ridesCache.map((r) => {
+    const end = r.ended_at || new Date().toISOString();
+    const dur = (new Date(end) - new Date(r.started_at)) / 1000;
+    return `<button class="mod ride-row" data-ride="${r.id}">
+      <span>
+        <span class="mod-name">${esc(dayTxt(r.started_at))}</span>
+        <div class="mod-sub">${hourTxt(r.started_at)}${r.ended_at ? ` → ${hourTxt(r.ended_at)}` : ''} · ${durTxt(dur)}</div>
+        <div class="mod-tags">${r.ended_at
+          ? `<span class="chip">${svg('speed')}Max ${r.max_kmh == null ? '—' : fmt(r.max_kmh) + ' km/h'}</span>`
+          : '<span class="chip ok"><span class="led"></span>En cours</span>'}</div>
+      </span>
+      <span class="mod-side"><span class="big num">${r.ended_at ? kmTxt(r.distance_m).split(' ')[0] : '…'}</span><span class="unit">${r.ended_at ? kmTxt(r.distance_m).split(' ')[1] : ''}</span></span>
+    </button>`;
+  }).join('');
+  $('panelBody').innerHTML = `
+    <button class="btn quiet back" data-act="backdetail">${svg('back')}${esc(d.name)}</button>
+    <div class="ride-head"><h1>Balades</h1>
+      <p>${d.home_radius_m ? 'Une balade commence quand le jet-ski sort du cercle de départ et se termine quand il y revient.'
+        : 'Pas encore de point de départ : pose-le dans Commandes → Point de départ. Chaque sortie du cercle démarre alors une balade.'}</p></div>
+    ${ridesCache.length ? `<div class="mods">${items}</div>` : '<p class="empty-note" style="margin-top:18px">Aucune balade enregistrée.</p>'}
+    ${installBlock()}`;
+  for (const el of $('panelBody').querySelectorAll('[data-act]')) el.onclick = () => onAction(d, el.dataset.act, el.dataset);
+  for (const el of $('panelBody').querySelectorAll('[data-ride]')) el.onclick = () => openRide(d, Number(el.dataset.ride));
+  for (const el of $('panelBody').querySelectorAll('.mod-tags .chip svg')) el.setAttribute('style', 'width:14px;height:14px');
+}
+async function openRide(d, id) {
+  const r = ridesCache.find((x) => x.id === id);
+  if (!r) return;
+  let pts;
+  if (r.ended_at) {
+    const { data } = await db.from('rides').select('track').eq('id', id).maybeSingle();
+    pts = data?.track || [];
+  } else {   // balade en cours : trace depuis le depart
+    const { data } = await db.from('telemetry').select('lat,lon,speed_kmh,gps_speed_kmh').eq('device_id', d.id).eq('fix', true)
+      .gte('ts', r.started_at).order('ts', { ascending: true }).limit(5000);
+    pts = (data || []).filter((x) => x.lat != null).map((x) => [x.lat, x.lon, x.speed_kmh ?? x.gps_speed_kmh ?? 0]);
+  }
+  rideSel = { ...r, pts };
+  view = 'ride';
+  $('panelBody').scrollTop = 0;
+  renderPanel();
+  animateView('fwd');
+  if (track) track.remove();
+  track = L.polyline(pts.map((x) => [x[0], x[1]]), { color: '#0B7A8C', weight: 4, opacity: .9, lineJoin: 'round' }).addTo(map);
+  if (pts.length) map.fitBounds(track.getBounds(), { maxZoom: 16, ...fitPad() });
+  drawSelected();
+}
+// Chiffres d'une balade en cours, calcules depuis son trace.
+function liveRideStats(r) {
+  let dist = 0, vmax = null;
+  for (let i = 0; i < r.pts.length; i++) {
+    if (i) dist += map.distance([r.pts[i - 1][0], r.pts[i - 1][1]], [r.pts[i][0], r.pts[i][1]]);
+    if (r.pts[i][2] != null) vmax = Math.max(vmax ?? 0, r.pts[i][2]);
+  }
+  const dur = (Date.now() - new Date(r.started_at)) / 1000;
+  return { distance_m: dist, max_kmh: vmax, avg_kmh: dur > 0 ? dist / dur * 3.6 : null };
+}
+function renderRide(d) {
+  const r = rideSel;
+  if (!r) { view = 'rides'; return renderRides(d); }
+  const st = r.ended_at ? r : { ...r, ...liveRideStats(r) };
+  const dur = (new Date(r.ended_at || Date.now()) - new Date(r.started_at)) / 1000;
+  const fuel = r.fuel_start != null && r.fuel_end != null ? r.fuel_start - r.fuel_end : null;
+  const hrs = r.hours_start != null && r.hours_end != null ? r.hours_end - r.hours_start : null;
+  const row = (icon, lbl, val) => `<div class="gauge-row">${svg(icon)}<span class="lbl">${lbl}</span><span class="num">${val}</span></div>`;
+  $('panelBody').innerHTML = `
+    <button class="btn quiet back" data-act="backrides">${svg('back')}Balades</button>
+    <div class="ride-head"><h1>${esc(dayTxt(r.started_at))}</h1>
+      <p>${hourTxt(r.started_at)} → ${r.ended_at ? hourTxt(r.ended_at) : '<b>en cours</b>'} · ${esc(d.name)}</p></div>
+    <h2 class="sec">La balade</h2>
+    <div class="gauges">
+      ${row('clock', 'Durée', durTxt(dur))}
+      ${row('route', 'Distance', kmTxt(st.distance_m))}
+      ${row('speed', 'Vitesse moyenne', st.avg_kmh == null ? '—' : fmt(st.avg_kmh) + ' km/h')}
+      ${row('speed', 'Vitesse max', st.max_kmh == null ? '—' : fmt(st.max_kmh) + ' km/h')}
+      ${r.ended_at ? row('wave', 'Régime max', r.max_rpm == null ? '—' : fmt(r.max_rpm) + ' tr/min') : ''}
+      ${r.ended_at ? row('fuel', 'Carburant consommé', fuel == null ? '—' : fmt(Math.max(0, fuel)) + ' %') : ''}
+      ${r.ended_at ? row('clock', 'Heures moteur', hrs == null ? '—' : '+' + fmt(Math.max(0, hrs), 1) + ' h') : ''}
+    </div>
+    ${r.ended_at && roleOf(d) === 'owner' ? '<button class="btn quiet release" data-act="delride">Supprimer cette balade</button>' : ''}
+    ${installBlock()}`;
+  for (const el of $('panelBody').querySelectorAll('[data-act]')) el.onclick = () => onAction(d, el.dataset.act, el.dataset);
+}
+
+// Point de depart : cercle pose sur la position actuelle du jet-ski.
+async function homeDialog(d) {
+  const save = async (patch, msg) => {
+    const { error } = await db.from('devices').update(patch).eq('id', d.id);
+    if (error) return toast(error.message);
+    toast(msg);
+    refresh();
+  };
+  if (!d.home_radius_m) {
+    if (d.last_lat == null) return toast('Il faut une position GPS du jet-ski pour poser le point de départ.');
+    const r = await ask({ title: 'Point de départ', text: 'Un cercle est posé sur la position actuelle du jet-ski. Une balade commence quand il en sort et se termine quand il y revient.', input: { label: 'Rayon du cercle (mètres, de 20 à 5000)', value: 100, min: 20, max: 5000 }, ok: 'Poser ici' });
+    if (!r || r < 20 || r > 5000) return;
+    return save({ home_lat: d.last_lat, home_lon: d.last_lon, home_radius_m: Math.round(r) }, `Point de départ posé (cercle de ${fmt(r)} m)`);
+  }
+  let act = null, forced = null;
+  const p = formDialog(`<h3 id="dlgT">Point de départ</h3>
+    <p>Le cercle de départ des balades. Le modifier termine la balade en cours.</p>
+    <label class="field">Rayon du cercle (mètres)<input class="input" id="hR" type="number" inputmode="numeric" min="20" max="5000" value="${d.home_radius_m}" required></label>
+    <div class="actions" style="justify-content:flex-start">
+      <button type="button" class="btn line" data-x="here" ${d.last_lat == null ? 'disabled' : ''}>Placer sur le jet-ski</button>
+      <button type="button" class="btn quiet" data-x="remove" style="color:var(--port)">Retirer</button>
+    </div>`,
+  'Enregistrer', async () => {
+    act = forced || 'radius';
+    forced = null;
+    const v = Number($('hR').value);
+    if (act !== 'remove' && !(v >= 20 && v <= 5000)) return 'Rayon entre 20 et 5000 m';
+    act = { kind: act, r: Math.round(v) };
+    return true;
+  });
+  // Entree = Enregistrer ; ces deux boutons passent par la meme validation.
+  for (const b of $('dialogHost').querySelectorAll('[data-x]')) b.onclick = () => { forced = b.dataset.x; $('dlgOk').click(); };
+  const ok = await p;
+  if (!ok || !act) return;
+  if (act.kind === 'remove') {
+    if (!await ask({ title: 'Retirer le point de départ ?', text: 'Plus aucune balade ne sera enregistrée. Les balades déjà enregistrées sont gardées.', ok: 'Retirer', danger: true })) return;
+    return save({ home_lat: null, home_lon: null, home_radius_m: null }, 'Point de départ retiré');
+  }
+  if (act.kind === 'here') return save({ home_lat: d.last_lat, home_lon: d.last_lon, home_radius_m: act.r }, 'Point de départ déplacé sur le jet-ski');
+  return save({ home_radius_m: act.r }, `Cercle de départ réglé à ${fmt(act.r)} m`);
+}
+
 // ---------- Bouton de commande ----------
 const cmd = (act, title, state, cls = '', extra = '') =>
   `<button class="cmd ${cls}" data-act="${act}" ${extra}><b>${title}</b><span>${state}</span></button>`;
@@ -1257,6 +1423,17 @@ async function onAction(d, act, ds) {
     return refresh();
   }
   if (act === 'back') return showList();
+  if (act === 'rides') return openRides(d);
+  if (act === 'backdetail') { view = 'detail'; rideSel = null; $('panelBody').scrollTop = 0; renderPanel(); animateView('back'); return drawSelected(); }
+  if (act === 'backrides') { view = 'rides'; rideSel = null; $('panelBody').scrollTop = 0; renderPanel(); animateView('back'); mapCentered = false; return drawSelected(); }
+  if (act === 'delride') {
+    if (!await ask({ title: 'Supprimer cette balade ?', text: 'Son tracé et ses chiffres seront effacés.', ok: 'Supprimer', danger: true })) return;
+    const { error } = await db.from('rides').delete().eq('id', rideSel.id);
+    if (error) return toast(error.message);
+    toast('Balade supprimée');
+    return openRides(d, 'back');
+  }
+  if (act === 'home') return homeDialog(d);
   if (act === 'leave') {
     if (!await ask({ title: 'Ne plus suivre ce module ?', text: `${d.name} disparaîtra de ta liste. Son propriétaire pourra te le partager à nouveau.`, ok: 'Ne plus suivre', danger: true })) return;
     const { error } = await db.rpc('team_leave', { p_device: d.id });
@@ -1609,7 +1786,7 @@ function liveUpdate(id, p) {
   const ll = [p.lat, p.lon];
   if (markers[id]) markers[id].setLatLng(ll);
   drawCollCircle(id, ll);
-  if (id === selected && track) track.addLatLng(ll);
+  if (id === selected && track && view === 'ride' && rideSel && !rideSel.ended_at) track.addLatLng(ll);
 }
 function initMqtt() {
   if (!cfg.mqttUrl || mqttClient) return;
@@ -1685,7 +1862,7 @@ function refreshNow() {
 }
 
 // Fiche d'un module relue apres un contact (dernier contact, mode, position…).
-const DEV_COLS = 'id,owner_id,name,serial,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m';
+const DEV_COLS = 'id,owner_id,name,serial,home_lat,home_lon,home_radius_m,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m';
 async function reloadDevice(id) {
   const { data } = await db.from('devices').select(DEV_COLS).eq('id', id).maybeSingle();
   if (!data) return;
@@ -1708,7 +1885,11 @@ function onTelemetry(row) {
   if (row.fuel_pct != null) lastFuel[id] = row;
   if (row.fix) {
     lastFix[id] = row.ts;
-    if (track && trackFor === id && row.lat != null) track.addLatLng([row.lat, row.lon]);
+    // Balade en cours affichee : le trace et les chiffres suivent en direct.
+    if (view === 'ride' && id === selected && rideSel && !rideSel.ended_at && row.lat != null) {
+      rideSel.pts.push([row.lat, row.lon, row.speed_kmh ?? row.gps_speed_kmh ?? 0]);
+      if (track) track.addLatLng([row.lat, row.lon]);
+    }
   }
   const d = devices.find((x) => x.id === id);
   d.last_seen = row.ts;                                     // affiche le contact tout de suite
