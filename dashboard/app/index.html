@@ -861,7 +861,9 @@ function renderPanel() {
   const more = $('panelBody').querySelector('details.more:not(.health-more)');
   if (more) more.ontoggle = () => { moreOpen = more.open; };
   const hm = $('panelBody').querySelector('details.health-more');
-  if (hm) hm.ontoggle = () => { healthOpen = hm.open; if (hm.open) loadFlagEvents(d.id); };
+  // L'evenement « toggle » part aussi quand le panneau est redessine avec le menu deja
+  // ouvert : on ne charge les signaux que sur une vraie ouverture (sinon boucle sans fin).
+  if (hm) hm.ontoggle = () => { const was = healthOpen; healthOpen = hm.open; if (hm.open && !was) loadFlagEvents(d.id); };
   if (healthOpen && isAdmin && Date.now() - (flagEvAt[d.id] || 0) > 15000) loadFlagEvents(d.id);
   for (const b of $('panelBody').querySelectorAll('[data-fname]')) b.onclick = () => nameFlag(d, flagEv[d.id][Number(b.dataset.fname)]);
   const rl = $('panelBody').querySelector('[data-relearn]');
