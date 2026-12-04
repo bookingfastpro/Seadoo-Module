@@ -972,7 +972,7 @@ async function renderDecode() {
       prog = Math.min(1, el / tpl.secs);
       st = `Enregistrement ${chrono(r.started_at)}`;
       actions = `${refInput}<button class="btn danger" data-dx="stop" data-row="${r.id}">Terminer</button><button class="btn quiet" data-dx="cancel" data-row="${r.id}">Annuler</button>
-        <span class="muted small">${r.frames != null ? `<span class="live-frames">${fmt(r.frames)}</span> trames` : 'En attente du boîtier…'}</span>`;
+        <span class="muted small">${r.frames != null ? `<span class="live-frames">${fmt(r.frames)}</span> ${tpl.series ? 'points enregistrés' : 'trames'}` : 'En attente du boîtier…'}</span>`;
     } else if (state === 'stopping') {
       prog = 1;
       st = 'Envoi du résumé…';
@@ -980,10 +980,12 @@ async function renderDecode() {
     } else if (state === 'done') {
       const n = r.summary?.ids?.length || 0;
       st = 'Terminé';
-      actions = `${refInput}<span class="muted small">${fmt(r.frames || 0)} trames, ${n} messages${r.summary?.overflow ? '. Trop de messages différents, certains ont été ignorés' : ''}${!r.frames ? '. Aucune trame reçue' : ''}</span>
+      const se = r.summary?.series;
+      const gpsPts = se ? se.v.filter((v) => v >= 0).length : 0;
+      actions = `${refInput}<span class="muted small">${se ? `${fmt(r.frames || 0)} points, dont ${fmt(gpsPts)} avec le GPS${gpsPts < 20 ? '. Pas assez de GPS : refais-la en extérieur' : ''}` : `${fmt(r.frames || 0)} trames, ${n} messages${r.summary?.overflow ? '. Trop de messages différents, certains ont été ignorés' : ''}${!r.frames ? '. Aucune trame reçue' : ''}`}</span>
         <button class="btn line" data-dx="start" data-key="${tpl.key}" ${active || !sniff ? 'disabled' : ''}>Refaire</button>`;
     } else {
-      actions = `${refInput}<button class="btn buoy" data-dx="start" data-key="${tpl.key}" ${active || !sniff ? 'disabled' : ''}>Démarrer</button><span class="muted small">Environ ${tpl.secs} s</span>`;
+      actions = `${refInput}<button class="btn buoy" data-dx="start" data-key="${tpl.key}" ${active || !sniff ? 'disabled' : ''}>Démarrer</button><span class="muted small">${tpl.series ? "2 à 3 min, en roulant" : `Environ ${tpl.secs} s`}</span>`;
     }
     const cls = state === 'recording' || state === 'stopping' ? 'rec' : state === 'done' ? 'done' : '';
     return `<li class="step ${cls}">

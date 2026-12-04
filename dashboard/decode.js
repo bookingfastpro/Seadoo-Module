@@ -19,16 +19,8 @@
       help: 'Réveille le jet-ski (bouton Start ou clé) SANS démarrer le moteur. Attends 30 s puis Terminer.' },
     { key: 'idle', label: 'Moteur au ralenti', ref: 'rpm', placeholder: 'ex. 1700', secs: 30,
       help: 'Démarre le moteur et laisse-le au ralenti. Note le régime affiché au compteur. Uniquement sur l’eau ou avec le refroidissement branché.' },
-    { key: 'rpm3000', label: 'Régime stable vers 3000 tr/min', ref: 'rpm', placeholder: 'ex. 3000', secs: 20,
-      help: 'Maintiens la gâchette pour rester stable autour de 3000 tr/min et note le régime exact affiché.' },
-    { key: 'rpm4500', label: 'Régime stable vers 4500 tr/min', ref: 'rpm', placeholder: 'ex. 4500', secs: 20,
-      help: 'Sur l’eau, zone dégagée. Reste stable autour de 4500 tr/min et note le régime affiché.' },
-    { key: 'v15', label: 'Vitesse stable vers 15 km/h', ref: 'speed_kmh', placeholder: 'ex. 15', secs: 20,
-      help: 'Navigue en ligne droite à vitesse constante. Note la vitesse affichée au compteur (ou sur le GPS d’un téléphone).' },
-    { key: 'v35', label: 'Vitesse stable vers 35 km/h', ref: 'speed_kmh', placeholder: 'ex. 35', secs: 20,
-      help: 'Même chose vers 35 km/h, en ligne droite, zone dégagée.' },
-    { key: 'v55', label: 'Vitesse stable vers 55 km/h', ref: 'speed_kmh', placeholder: 'ex. 55', secs: 20,
-      help: 'Même chose vers 55 km/h, seulement si les conditions le permettent.' },
+    { key: 'ride', label: 'Balade libre (vitesse)', ref: null, series: true, secs: 150,
+      help: 'Roule normalement 2 à 3 minutes, en extérieur : accélère, ralentis, varie la vitesse entre l’arrêt et 40 km/h ou plus. Rien à noter : le boîtier compare le bus avec sa vitesse GPS.' },
     { key: 'fuel', label: 'Niveau de carburant', ref: 'fuel_pct', placeholder: 'ex. 75', secs: 20,
       help: 'Moteur coupé ou au ralenti. Note le niveau de carburant affiché, en %. (Faire une 2e fois après un plein améliore le résultat.)' },
     { key: 'hours', label: 'Heures moteur', ref: 'engine_hours', placeholder: 'ex. 42.3', secs: 20,
@@ -121,8 +113,89 @@
     return out;
   }
 
+  // ---------- Vitesse par balade libre : correlation avec la vitesse GPS ----------
+  // Reconstruit, pour chaque point (1 par seconde), les 8 octets de chaque identifiant.
+  function seriesRows(series) {
+    const nc = series.ids.length, n = series.t.length, ncol = series.cols.length;
+    const rows = [];
+    const base = new Uint8Array(nc * 8);
+    for (const [i, b, v] of series.konst || []) base[i * 8 + b] = v;
+    for (let k = 0; k < n; k++) {
+      const r = base.slice();
+      for (let c = 0; c < ncol; c++) {
+        const [i, b] = series.cols[c];
+        r[i * 8 + b] = parseInt(series.d.substr((k * ncol + c) * 2, 2), 16);
+      }
+      rows.push(r);
+    }
+    return rows;
+  }
+
+  function analyzeRide(steps, limit) {
+    const rides = steps.filter((s) => s.state === 'done' && s.step_key === 'ride' && s.summary && s.summary.series);
+    // On assemble les balades qui ont les memes identifiants (cas normal : meme jet-ski).
+    const samples = [];
+    let ids = null;
+    for (const st of rides) {
+      const se = st.summary.series;
+      const key = se.ids.map((x) => x[0]).join(',');
+      if (ids && ids.key !== key) continue;
+      ids = ids || { key, list: se.ids };
+      const rows = seriesRows(se);
+      se.v.forEach((v, k) => { if (v >= 0) samples.push({ v, r: rows[k] }); });
+    }
+    if (!ids) return null;
+    const speeds = samples.map((s) => s.v);
+    const span = speeds.length ? Math.max(...speeds) - Math.min(...speeds) : 0;
+    if (samples.length < 20 || span < 8) {
+      return { kind: 'speed_kmh', points: samples.length, candidates: [],
+        need: samples.length < 20
+          ? `Pas assez de points avec une position GPS (${samples.length}). Refais la balade en extérieur, boîtier sous le ciel.`
+          : 'La vitesse a trop peu varié pendant la balade. Refais-la en passant de l’arrêt à 40 km/h ou plus.' };
+    }
+    const cands = [];
+    ids.list.forEach(([id, dlc], i) => {
+      const fields = [];
+      for (let b = 0; b < dlc; b++) fields.push({ s: b, l: 1, be: true, x: (r) => r[i * 8 + b] });
+      for (let b = 0; b + 1 < dlc; b++) {
+        fields.push({ s: b, l: 2, be: true, x: (r) => r[i * 8 + b] * 256 + r[i * 8 + b + 1] });
+        fields.push({ s: b, l: 2, be: false, x: (r) => r[i * 8 + b + 1] * 256 + r[i * 8 + b] });
+      }
+      for (const f of fields) {
+        const xs = samples.map((s) => f.x(s.r));
+        const r = fit(xs, speeds);
+        if (!r || r.k <= 0 || r.r2 < 0.8) continue;
+        const k = snap(r.k);
+        let o = speeds.reduce((a, v, j) => a + (v - k * xs[j]), 0) / speeds.length;
+        if (Math.abs(o) < 2) o = 0;                        // a l'arret, le bus dit 0
+        const err = Math.sqrt(speeds.reduce((a, v, j) => a + (k * xs[j] + o - v) ** 2, 0) / speeds.length);
+        const score = r.r2 - (NICE.includes(k) ? 0 : 0.03) - Math.min(Math.abs(o) / 20, 0.2) - (f.l === 2 ? 0 : 0.005);
+        // Verification sur trois points : lent, moyen, rapide.
+        const order = speeds.map((v, j) => j).sort((p, q) => speeds[p] - speeds[q]);
+        const pick3 = [order[Math.floor(order.length * 0.1)], order[Math.floor(order.length * 0.5)], order[Math.floor(order.length * 0.95)]];
+        cands.push({ id, s: f.s, l: f.l, be: f.be, k, o: round(o), score, err: err / Math.max(...speeds), r2: r.r2,
+          xs: pick3.map((j) => xs[j]), ys: pick3.map((j) => Math.round(speeds[j])), labels: pick3.map(() => 'GPS') });
+      }
+    });
+    cands.sort((p, q) => q.score - p.score);
+    const seen = new Set(), best = [];
+    for (const c of cands) {
+      const key = `${c.id}:${c.s}:${c.l}:${c.be}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      best.push(c);
+      if (best.length >= limit) break;
+    }
+    return { kind: 'speed_kmh', points: samples.length, distinct: span, candidates: best,
+      need: best.length ? '' : 'Aucun champ du bus ne suit la vitesse GPS. Vérifie que le jet-ski roulait bien pendant la balade.' };
+  }
+
   // Candidats pour un signal, du meilleur au moins bon (max `limit`).
   function analyze(steps, kind, limit = 5) {
+    if (kind === 'speed_kmh') {
+      const ride = analyzeRide(steps, limit);
+      if (ride) return ride;
+    }
     const pts = pointsFor(steps, kind);
     const distinct = new Set(pts.map((p) => p.y)).size;
     // Sans aucune valeur non nulle relevee (ex. aucune etape de vitesse), il n'y a rien a

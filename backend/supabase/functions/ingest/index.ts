@@ -86,7 +86,12 @@ Deno.serve(async (req) => {
       state: "done",
       ended_at: new Date().toISOString(),
       frames: num(cr.frames),
-      summary: { dur_ms: num(cr.dur_ms), frames: num(cr.frames), overflow: num(cr.overflow), ids: Array.isArray(cr.ids) ? cr.ids : [] },
+      summary: {
+        dur_ms: num(cr.dur_ms), frames: num(cr.frames), overflow: num(cr.overflow),
+        ids: Array.isArray(cr.ids) ? cr.ids : [],
+        // Balade libre : serie temporelle (vitesse GPS + octets qui bougent), un point par seconde.
+        series: cr.series && typeof cr.series === "object" ? cr.series : null,
+      },
     }).eq("id", cr.step).eq("device_id", dev.id);
     return Response.json(await commands(dev));
   }
@@ -194,10 +199,12 @@ async function commands(dev: Record<string, any>, sigVer?: unknown) {
   // Assistant de decodage ouvert : contact toutes les 5 s et consigne de capture.
   if (dev.decode_active) {
     out.poll_s = 5;
-    const { data: step } = await supabase.from("decode_steps").select("id,state")
+    const { data: step } = await supabase.from("decode_steps").select("id,state,step_key")
       .eq("device_id", dev.id).in("state", ["recording", "stopping"])
       .order("started_at", { ascending: false }).limit(1).maybeSingle();
-    out.capture = step ? { step: step.id, rec: step.state === "recording" } : { step: "", rec: false };
+    out.capture = step
+      ? { step: step.id, rec: step.state === "recording", series: step.step_key === "ride" }
+      : { step: "", rec: false };
   } else {
     out.poll_s = 60;
   }

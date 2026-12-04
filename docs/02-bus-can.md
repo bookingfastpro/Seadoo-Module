@@ -13,10 +13,12 @@ manuelle (fichiers de la carte SD), qui reste possible.
    multimètre avant**).
 2. Tableau de bord → carte du jet-ski → **Décoder le bus CAN**. Si le boîtier
    est en mode suivi, l'assistant propose de passer en sniffer.
-3. Suivre les étapes dans l'ordre : mettre le jet-ski dans la situation
-   demandée (moteur coupé, ralenti, 3000 tr/min, 15 / 35 / 55 km/h, carburant,
-   heures moteur), **Démarrer**, rester stable le temps conseillé, **Terminer**,
-   et saisir la valeur lue au compteur.
+3. Suivre les étapes dans l'ordre : moteur coupé, ralenti, **balade libre**,
+   carburant, heures moteur. Pour chacune : **Démarrer**, le temps conseillé,
+   **Terminer**, et saisir la valeur lue au compteur quand elle est demandée.
+   - **Balade libre** (vitesse) : rouler normalement 2 à 3 minutes en extérieur,
+     en variant la vitesse ; rien à saisir. Le boîtier note chaque seconde sa
+     vitesse GPS et le bus, et l'analyse cherche le champ qui suit le GPS.
 4. Pendant une étape, le boîtier résume les trames (pour chaque identifiant :
    min / max / moyenne de chaque octet et des valeurs 16 bits) et envoie ce
    résumé, quelques Ko, en 4G. Toutes les trames brutes restent sur la carte SD.
@@ -27,8 +29,8 @@ manuelle (fichiers de la carte SD), qui reste possible.
 6. Pour garder le résultat dans le code, copier la ligne affichée sous chaque
    résultat dans `firmware/include/profiles/<modèle>.h`.
 
-Conseils : au moins 3 valeurs différentes pour le régime et la vitesse (moteur
-coupé compris) ; refaire l'étape carburant après un plein pour lever le doute.
+Conseils : refaire l'étape carburant après un plein pour lever le doute ; pour
+la balade, le GPS du boîtier doit voir le ciel.
 Moteur **uniquement sur l'eau ou avec le refroidissement branché**.
 
 ## 2.1 Trouver CAN-H, CAN-L, masse et 12 V

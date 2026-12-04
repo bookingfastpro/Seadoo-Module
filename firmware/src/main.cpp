@@ -88,6 +88,8 @@ static uint32_t parkedIntervalS = PARKED_INTERVAL_S;
 // Mode courant, choisi a chaud depuis le tableau de bord et garde en memoire (NVS).
 // SNIFFER_MODE (config.h) ne sert plus que de valeur par defaut au premier demarrage.
 static bool snifferMode = SNIFFER_MODE;
+// Le SIM7600 donne la vitesse GPS en noeuds (TinyGSM : "Speed Over Ground. Unit is knots").
+static constexpr float KNOTS_TO_KMH = 1.852f;
 static int gpsSatsUsed = -1, gpsSatsView = -1;      // derniere lecture GNSS (-1 = inconnu)
 
 // ---------- CAN ----------
@@ -233,6 +235,81 @@ static void capAdd(const twai_message_t &m) {
   portEXIT_CRITICAL(&capMux);
 }
 
+// ---------- Balade libre : serie temporelle (un point par seconde) ----------
+// Pour trouver la vitesse sans avoir a tenir une allure stable : pendant une balade,
+// on note chaque seconde la vitesse GPS du boitier et la derniere valeur de chaque
+// identifiant CAN. Le tableau de bord cherche ensuite le champ qui suit le GPS.
+#define SER_MAX_IDS   40
+#define SER_BUF_BYTES 72000            // ~5 min a 23 identifiants
+struct SerId { uint32_t id; uint8_t dlc; uint8_t last[8]; };
+static SerId serIds[SER_MAX_IDS];
+static volatile int serIdCount = 0;
+static volatile bool serActive = false;
+static uint8_t *serBuf = nullptr;      // serMax lignes de serCols x 8 octets
+static float *serSpeed = nullptr;      // vitesse GPS (km/h), -1 sans position
+static uint32_t *serTime = nullptr;    // ms depuis le debut de la balade
+static int serCols = 0, serN = 0, serMax = 0;
+static uint32_t serStartMs = 0;
+
+static void serTrack(const twai_message_t &m) {   // sous capMux
+  int i = 0;
+  for (; i < serIdCount; i++) if (serIds[i].id == m.identifier) break;
+  if (i == serIdCount) {
+    if (serIdCount >= SER_MAX_IDS) return;
+    serIds[i].id = m.identifier;
+    serIds[i].dlc = 0;
+    memset(serIds[i].last, 0, 8);
+    serIdCount = serIdCount + 1;
+  }
+  uint8_t dlc = m.data_length_code > 8 ? 8 : m.data_length_code;
+  if (dlc > serIds[i].dlc) serIds[i].dlc = dlc;
+  memcpy(serIds[i].last, m.data, dlc);
+}
+
+static void serStop() {
+  serActive = false;
+  free(serBuf); free(serSpeed); free(serTime);
+  serBuf = nullptr; serSpeed = nullptr; serTime = nullptr;
+  serCols = serN = serMax = 0;
+}
+
+static void serStart() {
+  serStop();
+  portENTER_CRITICAL(&capMux);
+  serIdCount = 0;
+  portEXIT_CRITICAL(&capMux);
+  serStartMs = millis();
+  serActive = true;
+}
+
+// Un point. Au premier, la liste des identifiants est figee (ceux vus depuis le debut).
+static void serSample(float speedKmh) {
+  if (!serActive) return;
+  if (!serBuf) {
+    portENTER_CRITICAL(&capMux);
+    serCols = serIdCount;
+    portEXIT_CRITICAL(&capMux);
+    if (serCols == 0) return;
+    serMax = SER_BUF_BYTES / (serCols * 8);
+    if (serMax > 360) serMax = 360;
+    serBuf = (uint8_t *)malloc((size_t)serMax * serCols * 8);
+    serSpeed = (float *)malloc(serMax * sizeof(float));
+    serTime = (uint32_t *)malloc(serMax * sizeof(uint32_t));
+    if (!serBuf || !serSpeed || !serTime) {
+      Serial.println("# Balade : memoire insuffisante");
+      serStop();
+      return;
+    }
+  }
+  if (serN >= serMax) return;          // memoire pleine : on garde les premiers points
+  portENTER_CRITICAL(&capMux);
+  for (int i = 0; i < serCols; i++) memcpy(serBuf + ((size_t)serN * serCols + i) * 8, serIds[i].last, 8);
+  portEXIT_CRITICAL(&capMux);
+  serSpeed[serN] = speedKmh;
+  serTime[serN] = millis() - serStartMs;
+  serN++;
+}
+
 static void decodeFrame(const twai_message_t &m) {
   portENTER_CRITICAL(&sigMux);
   CanSignal local[CAN_SIGNAL_COUNT];
@@ -263,6 +340,11 @@ static int pollCan(File *log = nullptr) {
     if (m.rtr) continue;
     decodeFrame(m);
     if (capRecording) capAdd(m);
+    if (serActive) {
+      portENTER_CRITICAL(&capMux);
+      serTrack(m);
+      portEXIT_CRITICAL(&capMux);
+    }
 #if SNIFFER_WEB
     if (snifferMode) snifweb::onFrame(m);
 #endif
@@ -844,6 +926,7 @@ static bool acquireFix(bool waitFix, float &lat, float &lon, float &speed, float
   uint32_t t0 = millis();
   do {
     fix = modem.getGPS(&lat, &lon, &speed, &alt, &vsat, &usat, &acc);
+    speed *= KNOTS_TO_KMH;
     gpsSatsUsed = usat;
     gpsSatsView = vsat;
     if (fix || !waitFix) break;
@@ -1095,22 +1178,82 @@ static bool sendCaptureResult(const String &step) {
 }
 
 // Consigne de capture dans la reponse serveur : {"capture":{"step":"<uuid>","rec":true|false}}
+// Envoie la balade : pour chaque point, le temps, la vitesse GPS et les octets qui ont
+// bouge pendant la balade (les octets fixes sont envoyes une seule fois).
+//   series: { ids:[[id,dlc]...], t:[ms...], v:[km/h ou -1...],
+//             cols:[[index_id,octet]...], konst:[[index_id,octet,valeur]...], d:"hex" }
+static bool sendSeriesResult(const String &step) {
+  const int n = serN, nc = serCols;
+  if (!serBuf || n == 0) return sendCaptureResult(step);
+  // Colonnes qui varient.
+  static int16_t colI[SER_MAX_IDS * 8];
+  static uint8_t colB[SER_MAX_IDS * 8];
+  int ncol = 0;
+  String konst;
+  for (int i = 0; i < nc; i++) {
+    for (int b = 0; b < serIds[i].dlc; b++) {
+      uint8_t mn = 255, mx = 0;
+      for (int k = 0; k < n; k++) {
+        uint8_t v = serBuf[((size_t)k * nc + i) * 8 + b];
+        if (v < mn) mn = v;
+        if (v > mx) mx = v;
+      }
+      if (mn != mx) { colI[ncol] = i; colB[ncol] = b; ncol++; }
+      else { if (konst.length()) konst += ','; konst += '[' + String(i) + ',' + String(b) + ',' + String(mn) + ']'; }
+    }
+  }
+  String body;
+  body.reserve(800 + n * (ncol * 2 + 14) + konst.length());
+  body += "{\"device_id\":\"" DEVICE_ID "\",\"key\":\"" DEVICE_KEY "\",\"mode\":\"sniffer\",\"capture_result\":{\"step\":\"";
+  body += step;
+  body += "\",\"dur_ms\":" + String(millis() - serStartMs) + ",\"frames\":" + String(n) + ",\"series\":{\"ids\":[";
+  for (int i = 0; i < nc; i++) { if (i) body += ','; body += '[' + String(serIds[i].id) + ',' + String(serIds[i].dlc) + ']'; }
+  body += "],\"t\":[";
+  for (int k = 0; k < n; k++) { if (k) body += ','; body += String(serTime[k]); }
+  body += "],\"v\":[";
+  for (int k = 0; k < n; k++) { if (k) body += ','; body += serSpeed[k] < 0 ? String("-1") : String(serSpeed[k], 1); }
+  body += "],\"cols\":[";
+  for (int c = 0; c < ncol; c++) { if (c) body += ','; body += '[' + String(colI[c]) + ',' + String(colB[c]) + ']'; }
+  body += "],\"konst\":[" + konst + "],\"d\":\"";
+  static const char HEX_[] = "0123456789ABCDEF";
+  for (int k = 0; k < n; k++) {
+    for (int c = 0; c < ncol; c++) {
+      uint8_t v = serBuf[((size_t)k * nc + colI[c]) * 8 + colB[c]];
+      body += HEX_[v >> 4];
+      body += HEX_[v & 15];
+    }
+  }
+  body += "\"}}}";
+  String response;
+  int status = 0;
+  bool ok = httpsPost(body, response, status) && status == 200;
+  Serial.printf("# Balade envoyee : %s (HTTP %d, %d points, %d colonnes variables, %u octets)\n",
+                ok ? "OK" : "ECHEC", status, n, ncol, body.length());
+  return ok;
+}
+
 static void handleCapture(JsonDocument &r) {
   uint32_t poll = r["poll_s"] | 0;
   if (poll >= 3 && poll <= 600) heartbeatS = poll;
   const char *step = r["capture"]["step"] | "";
   bool rec = r["capture"]["rec"] | false;
+  bool series = r["capture"]["series"] | false;
   if (step[0] && rec && capStep != step) {
     capReset();
     capStep = step;
     capRecording = true;
-    Serial.printf("# Capture : debut de l'etape %s\n", step);
+    if (series) serStart(); else serStop();
+    Serial.printf("# Capture : debut de l'etape %s%s\n", step, series ? " (balade libre)" : "");
   } else if (step[0] && !rec && capStep == step) {
     capRecording = false;
-    Serial.printf("# Capture : fin de l'etape %s, envoi du resume\n", step);
-    if (sendCaptureResult(capStep)) capStep = "";
-  } else if (!step[0] && capRecording) {
-    capRecording = false;            // etape annulee depuis le tableau de bord
+    bool wasSeries = serActive || serBuf != nullptr;
+    serActive = false;                 // plus de nouveaux points pendant l'envoi
+    Serial.printf("# Capture : fin de l'etape %s, envoi\n", step);
+    bool ok = wasSeries ? sendSeriesResult(capStep) : sendCaptureResult(capStep);
+    if (ok) { capStep = ""; serStop(); }   // sinon : nouvel essai au prochain contact
+  } else if (!step[0] && (capRecording || serActive || serBuf)) {
+    capRecording = false;              // etape annulee depuis le tableau de bord
+    serStop();
     capStep = "";
   }
 }
@@ -1131,7 +1274,8 @@ static void snifferHeartbeat() {
   doc["sig_ver"] = sigVer;
   if (capStep.length()) {
     doc["capture"]["step"] = capStep;
-    doc["capture"]["frames"] = (uint32_t)capFrames;
+    // Balade libre : nombre de points GPS ; sinon nombre de trames.
+    doc["capture"]["frames"] = (serActive || serBuf) ? (uint32_t)serN : (uint32_t)capFrames;
     doc["capture"]["ids"] = (int)capCount;
   }
   addStatus(doc);
@@ -1155,8 +1299,9 @@ static void snifferNetTask(void *) {
   int gpsState = 0;   // 0 = attente modem, 1 = recherche, 2 = position, 3 = modem muet
   for (;;) {
     uint32_t now = millis();
-    if (now - lastGps > 2000) {
+    if (now - lastGps > (serActive ? 1000u : 2000u)) {
       lastGps = now;
+      if (serActive && gpsState != 2 && gpsState != 1) serSample(-1);
       if (gpsState == 0 || gpsState == 3) {
         if (modem.testAT(300)) {
           modem.init();
@@ -1174,17 +1319,21 @@ static void snifferNetTask(void *) {
         float la = 0, lo = 0, sp = 0, al = 0, ac = 0;
         int vs = 0, us = 0;
         bool fix = modem.getGPS(&la, &lo, &sp, &al, &vs, &us, &ac);
+        sp *= KNOTS_TO_KMH;
         gpsState = fix ? 2 : 1;
         gpsSatsUsed = us;
         gpsSatsView = vs;
         if (fix) { snifLat = la; snifLon = lo; }
         snifFix = fix;
+        serSample(fix ? sp : -1);
 #if SNIFFER_WEB
         snifweb::setGps(gpsState, fix, la, lo, sp, al, vs, us, ac);
 #endif
       }
     }
-    if (modemReady && (lastBeat == 0 || now - lastBeat > heartbeatS * 1000UL)) {
+    // Pendant une balade, un envoi HTTPS bloque la tache 2-4 s : on espace les signes de vie.
+    uint32_t beatS = serActive && heartbeatS < 10 ? 10 : heartbeatS;
+    if (modemReady && (lastBeat == 0 || now - lastBeat > beatS * 1000UL)) {
       lastBeat = now;
       snifferHeartbeat();
     }
@@ -1252,7 +1401,7 @@ void loop() {
     static uint32_t lastGps = 0;
     if (modemReady && millis() - lastGps > 1000) {  // rafraichit sa position ~1 Hz
       float la, lo, sp;
-      if (modem.getGPS(&la, &lo, &sp)) collisionSetOwn(la, lo, sp / 3.6f);
+      if (modem.getGPS(&la, &lo, &sp)) collisionSetOwn(la, lo, sp * KNOTS_TO_KMH / 3.6f);
       lastGps = millis();
     }
     collisionTick();
