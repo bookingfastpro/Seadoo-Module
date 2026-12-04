@@ -244,7 +244,6 @@
   .jk-arrow path { fill: var(--buoy); stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
   .jk.sel .jk-arrow { width: 36px; height: 36px; margin: -18px 0 0 -18px; }
   .jk-arrow ~ .jk-name { top: 27px; }
-  .jk.approx .jk-dot { background: #fff; border-style: dashed; border-color: var(--amber); }
   /* Fond OpenStreetMap adouci pour laisser ressortir le jet-ski et le trajet */
   .sea-tiles { filter: saturate(.55) contrast(.92) brightness(1.04); }
   .leaflet-control-attribution { font-size: 10px; background: rgba(249, 251, 250, .8) !important; }
@@ -466,7 +465,7 @@ const cfg = window.SEADOO_CONFIG;
 if (!cfg) document.body.innerHTML = '<p style="padding:24px">Fichier <code>config.js</code> manquant : copier <code>config.example.js</code> et le remplir.</p>';
 const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
-let map, mapCentered = false, markers = {}, approx = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
+let map, mapCentered = false, markers = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
 let heading = {}, headFrom = {};   // cap de marche (degres) et point de depart de sa mesure
 let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, lastTemp = {}, lastFuel = {}, alertsCache = [];
 let isAdmin = false, catalog = null;
@@ -802,7 +801,7 @@ function showList() {
 
 // Vue liste : la carte cadre toute la flotte (GPS ou position approchée).
 function fitFleet() {
-  const pts = devices.map((d) => d.last_lat != null ? [d.last_lat, d.last_lon] : d.last_cell_lat != null ? [d.last_cell_lat, d.last_cell_lon] : null).filter(Boolean);
+  const pts = devices.filter((d) => d.last_lat != null).map((d) => [d.last_lat, d.last_lon]);
   if (!pts.length || mapCentered) return;
   const b = pts.length === 1 ? L.latLng(pts[0]).toBounds(4000) : L.latLngBounds(pts).pad(0.25);
   map.fitBounds(b, { maxZoom: 14, ...fitPad() });
@@ -833,7 +832,6 @@ function drawCollCircle(id, ll) {
 }
 function drawMarkers() {
   for (const d of devices) {
-    const t = latest[d.id] || {};
     const cls = `${onlineState(d).live ? 'live' : ''} ${view === 'detail' && d.id === selected ? 'sel' : ''}`;
     collRadius[d.id] = d.collision_radius_m;
     if (d.last_lat != null) {
@@ -842,31 +840,9 @@ function drawMarkers() {
       markers[d.id].setLatLng(ll).setIcon(markerIcon(d, cls));
       drawCollCircle(d.id, ll);
     }
-    drawApprox(d, t, cls);
   }
 }
 
-// Position approchée par l'antenne 4G quand le GPS ne capte pas : cercle pointillé
-// (rayon = incertitude) et point blanc au centre.
-function drawApprox(d, t, cls) {
-  const show = d.last_cell_lat != null && (d.last_lat == null || !t.fix);
-  if (!show) { if (approx[d.id]) { approx[d.id].forEach((l) => l.remove()); delete approx[d.id]; } return; }
-  const ll = [d.last_cell_lat, d.last_cell_lon];
-  const r = Math.max(d.last_cell_acc || 0, 200);
-  const tip = `Position approchée par l'antenne 4G, à ${r >= 1000 ? (r / 1000).toFixed(1) + ' km' : r + ' m'} près`;
-  if (!approx[d.id]) {
-    approx[d.id] = [
-      L.circle(ll, { radius: r, color: '#C77A00', weight: 2, dashArray: '6 7', fillColor: '#FFB400', fillOpacity: 0.08 }).addTo(map),
-      L.marker(ll, { icon: markerIcon(d, `approx ${cls}`) }).addTo(map).on('click', () => selectDevice(d.id)),
-    ];
-  }
-  approx[d.id][0].setLatLng(ll).setRadius(r).bindTooltip(tip);
-  approx[d.id][1].setLatLng(ll).setIcon(markerIcon(d, `approx ${cls}`)).bindTooltip(tip);
-  if (view === 'detail' && d.id === selected && d.last_lat == null && !mapCentered) {
-    map.fitBounds(approx[d.id][0].getBounds(), { maxZoom: 13, ...fitPad() });
-    mapCentered = true;
-  }
-}
 // Le panneau couvre une partie de la carte : on décale le cadrage pour garder le jet-ski visible.
 function fitPad() { return window.innerWidth > 820 ? { paddingTopLeft: [440, 80], paddingBottomRight: [40, 40] } : { paddingTopLeft: [20, 80], paddingBottomRight: [20, 250] }; }
 
