@@ -1077,7 +1077,8 @@ async function updateFirmware(d) {
   toast('Envoi du fichier…');
   const up = await db.storage.from('firmware').upload(path, file, { upsert: true, contentType: 'application/octet-stream' });
   if (up.error) return up.error.message;
-  const { error } = await db.from('devices').update({ fw_target: ver, fw_path: path, fw_size: buf.length, fw_sum: sum,
+  const builtTxt = (text.match(/NAUTIX-BUILD:([^\0]{10,24})/) || [])[1] || null;
+  const { error } = await db.from('devices').update({ fw_target: ver, fw_target_built: builtTxt, fw_path: path, fw_size: buf.length, fw_sum: sum,
     fw_error: null, fw_progress: null, fw_requested_at: new Date().toISOString() }).eq('id', d.id);
   if (error) return error.message;
   const on = onlineState(d);

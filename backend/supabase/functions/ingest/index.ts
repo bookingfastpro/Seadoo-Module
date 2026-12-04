@@ -24,6 +24,13 @@ function distanceM(lat1: number, lon1: number, lat2: number, lon2: number): numb
 
 const SERIAL_RE = /^NX-[0-9A-F]{8}$/;
 
+// Dates de compilation « Dec  4 2026 18:23:13 » : a plus recente que b ?
+function newerBuild(a: unknown, b: unknown): boolean {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const ta = Date.parse(a.replace(/\s+/g, " ")), tb = Date.parse(b.replace(/\s+/g, " "));
+  return Number.isFinite(ta) && Number.isFinite(tb) && ta > tb;
+}
+
 // Reponse au boitier : du JSON, mais envoye comme des octets bruts. En JSON, le reseau
 // de Supabase (Cloudflare) decoupe la reponse en morceaux (Transfer-Encoding: chunked)
 // et le modem 4G ne garde que le premier : une reponse de plus de ~400 octets arrivait
@@ -271,6 +278,14 @@ Deno.serve(async (req) => {
     update.fw_version = p.fw;
     if (typeof p.fw_built === "string") update.fw_built = p.fw_built.slice(0, 32);
     if (p.fw === dev.fw_target) { update.fw_error = null; update.fw_progress = null; }
+    // Le boitier tourne deja sur une version plus recente que la cible (installee en USB) :
+    // la mise a jour en attente est abandonnee, pour ne jamais revenir en arriere.
+    else if (dev.fw_target && newerBuild(p.fw_built, dev.fw_target_built)) {
+      update.fw_target = p.fw;
+      update.fw_target_built = p.fw_built;
+      update.fw_progress = null;
+      dev.fw_target = p.fw;
+    }
   }
   if (typeof p.ota_error === "string") {
     update.fw_error = p.ota_error.slice(0, 120);

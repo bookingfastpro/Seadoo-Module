@@ -36,6 +36,9 @@
 // demarrage (voir loadIdentity). Un ancien config.h avec DEVICE_ID/DEVICE_KEY sert
 // seulement a reprendre l'identite d'un boitier deja en service.
 static String devId, devKey, devSerial, claimCode, claimHash;
+#ifndef WAKE_ON_CAN_RX
+#define WAKE_ON_CAN_RX 1      // veille legere reveillee par la ligne CAN (moteur), sans fil en plus
+#endif
 #ifndef NAUTIX_PRODUCTION
 #define NAUTIX_PRODUCTION 0   // 1 = logiciel des boitiers neufs (env production) : jamais d'identite en dur
 #endif
@@ -117,13 +120,35 @@ static float boardVolts(int pin) {
   for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(pin);
   return (mv / 8) * 2 / 1000.0f;
 }
+// Etat garde a travers un redemarrage logiciel (veille legere) et le sommeil profond.
+// Valide seulement si magic est bon (sinon : premiere mise sous tension, memoire au hasard).
+#define WAKE_MAGIC 0x4E585731UL
+struct WakeState { uint32_t magic; uint8_t lightWake; bool engineWakeOff; };
+RTC_NOINIT_ATTR static WakeState wakeState;
+enum { LIGHT_NONE = 0, LIGHT_ENGINE = 1, LIGHT_TIMER = 2 };
+static uint8_t bootLightWake = LIGHT_NONE;   // lu une fois au demarrage
+
+static void wakeStateInit() {
+  if (wakeState.magic != WAKE_MAGIC) wakeState = {WAKE_MAGIC, LIGHT_NONE, false};
+  bootLightWake = esp_reset_reason() == ESP_RST_SW ? wakeState.lightWake : LIGHT_NONE;
+  wakeState.lightWake = LIGHT_NONE;
+}
+
+// Reveil declenche par le bus CAN (moteur) : sommeil profond (broche de reveil) ou veille legere.
+static bool wokeByEngine() {
+  if (esp_reset_reason() == ESP_RST_DEEPSLEEP) return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1;
+  return bootLightWake == LIGHT_ENGINE;
+}
+
 static const char *resetReasonText() {
   switch (esp_reset_reason()) {
     case ESP_RST_POWERON:   return "mise sous tension";
     case ESP_RST_BROWNOUT:  return "chute de tension";
     case ESP_RST_DEEPSLEEP:
       return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 ? "reveil (moteur)" : "reveil (minuterie)";
-    case ESP_RST_SW:        return "redemarrage logiciel";
+    case ESP_RST_SW:
+      return bootLightWake == LIGHT_ENGINE ? "reveil (moteur)" : bootLightWake == LIGHT_TIMER ? "reveil (minuterie)"
+                                                                                               : "redemarrage logiciel";
     case ESP_RST_PANIC:     return "plantage";
     case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "chien de garde";
     case ESP_RST_EXT:       return "bouton reset";
@@ -131,9 +156,6 @@ static const char *resetReasonText() {
   }
 }
 static int gpsSatsUsed = -1, gpsSatsView = -1;      // derniere lecture GNSS (-1 = inconnu)
-// Reveil par le moteur coupe apres une fausse alerte (reveil sans aucune trame CAN) :
-// garde pendant le sommeil, rearme des que le bus est vu vivant.
-RTC_DATA_ATTR static bool engineWakeOff = false;
 
 // ---------- CAN ----------
 static bool canStart() {
@@ -1330,7 +1352,33 @@ static void goToSleep() {
   gpio_deep_sleep_hold_en();
 #endif
   digitalWrite(LED_PIN, HIGH);
+  // Fausse alerte : reveil « moteur » sans aucune trame CAN. Le reveil par le moteur
+  // reste coupe jusqu'a revoir le bus vivant (sinon reveil en boucle).
+  if (canFrameCount > 0) wakeState.engineWakeOff = false;
+  else if (wokeByEngine()) wakeState.engineWakeOff = true;
   esp_sleep_enable_timer_wakeup((uint64_t)parkedIntervalS * 1000000ULL);
+#if WAKE_ON_CAN_RX
+  // Veille legere en surveillant directement la ligne CAN (CRX, aucun fil en plus) :
+  // au repos elle est au niveau haut ; la premiere trame du jet-ski qui demarre la passe
+  // au bas et reveille le boitier en moins d'une seconde. Modem eteint : ~1 mA.
+  // Ligne pas au repos (transceiver sans courant...) : sommeil profond classique.
+  pinMode(CAN_RX_PIN, INPUT);
+  bool rxIdle = true;
+  for (int i = 0; i < 20 && rxIdle; i++) {
+    rxIdle = digitalRead(CAN_RX_PIN) == HIGH;
+    delay(2);
+  }
+  if (rxIdle && !wakeState.engineWakeOff) {
+    Serial.println("# Veille legere : reveil a la premiere trame CAN ou a la minuterie");
+    Serial.flush();
+    gpio_wakeup_enable((gpio_num_t)CAN_RX_PIN, GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+    esp_light_sleep_start();
+    wakeState.lightWake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO ? LIGHT_ENGINE : LIGHT_TIMER;
+    ESP.restart();                       // redemarrage propre : modem, CAN, rapport
+  }
+  Serial.printf("# Sommeil profond (%s)\n", wakeState.engineWakeOff ? "fausse alerte au dernier reveil" : "ligne CAN pas au repos");
+#endif
 #if WAKE_PIN >= 0
   // Au repos, CRX reste au niveau haut ; des la premiere trame (moteur demarre)
   // il passe au bas et reveille le boitier. Les broches 34-39 sont en entree
@@ -1339,16 +1387,14 @@ static void goToSleep() {
   // boitier aussitot, en boucle (un contact toutes les 2 min au lieu de 30) : on
   // n'arme ce reveil que si la broche est vraiment au repos, et plus du tout apres un
   // reveil « moteur » sans aucune trame CAN (fausse alerte), jusqu'a revoir le bus.
-  if (canFrameCount > 0) engineWakeOff = false;
-  else if (esp_reset_reason() == ESP_RST_DEEPSLEEP && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1) engineWakeOff = true;
   bool pinIdle = true;
   for (int i = 0; i < 20 && pinIdle; i++) {
     pinIdle = digitalRead(WAKE_PIN) == HIGH;
     delay(2);
   }
-  if (pinIdle && !engineWakeOff) esp_sleep_enable_ext1_wakeup(1ULL << WAKE_PIN, ESP_EXT1_WAKEUP_ALL_LOW);
+  if (pinIdle && !wakeState.engineWakeOff) esp_sleep_enable_ext1_wakeup(1ULL << WAKE_PIN, ESP_EXT1_WAKEUP_ALL_LOW);
   else Serial.printf("# Reveil par le moteur desactive pour ce sommeil (%s)\n",
-                     engineWakeOff ? "fausse alerte au dernier reveil" : "broche de reveil au niveau bas");
+                     wakeState.engineWakeOff ? "fausse alerte au dernier reveil" : "broche de reveil au niveau bas");
 #endif
   esp_deep_sleep_start();
 }
@@ -1669,7 +1715,12 @@ static void workshopTest() {
   // 1. Accu du boitier (le fait vivre contact coupe)
   float vb = boardVolts(BOARD_BAT_ADC);
   String vs = String(vb, 2) + " V";
-  if (vb < 1) wsCheck("accu", "fail", vs + " : accu absent ou mort");
+  if (vb < 1) {
+    // Rien sur IO35 : accu absent, interrupteur de l'accu coupe, ou mesure sur une autre broche.
+    String other = " (io34 " + String(boardVolts(34), 2) + " · io36 " + String(boardVolts(36), 2) +
+                   " · io39 " + String(boardVolts(39), 2) + " V)";
+    wsCheck("accu", "fail", vs + " : rien mesuré. Accu en place ? interrupteur de l'accu sur ON ?" + other);
+  }
   else if (vb < 3.3) wsCheck("accu", "fail", vs + " : à recharger avant livraison");
   else if (vb < 3.6) wsCheck("accu", "warn", vs + " : un peu faible, laisser charger");
   else wsCheck("accu", "ok", vs);
@@ -1798,6 +1849,7 @@ void setup() {
   Serial.begin(115200);
   pinMode(LED_PIN, OUTPUT);
   delay(200);
+  wakeStateInit();
   prefs.begin("seadoo", false);
   loadIdentity();
   Serial.printf("\nBoitier NautiX [%s] - profil par defaut : %s\n", devId.c_str(), PROFILE_NAME);
@@ -1860,7 +1912,9 @@ void loop() {
 #endif
 
   if (!reportedOnce || (alive && now - lastReportMs >= activeIntervalMs())) {
-    sendReport(!reportedOnce);                    // premier envoi : on attend le fix GNSS
+    // Premier envoi : on attend le fix GNSS, sauf moteur tournant (regime, heures,
+    // carburant a l'instant ; la position suit au point suivant, 30 s plus tard).
+    sendReport(!reportedOnce && !alive);
     reportedOnce = true;
     lastReportMs = millis();
     return;
