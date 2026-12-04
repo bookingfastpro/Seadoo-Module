@@ -71,6 +71,12 @@ create policy "reglage devices"   on public.devices   for update to authenticate
 create policy "lecture telemetry" on public.telemetry for select to authenticated using (true);
 create policy "lecture alerts"    on public.alerts    for select to authenticated using (true);
 
+-- Les projets Supabase recents ne donnent plus de droits par defaut sur les
+-- nouvelles tables : on les accorde explicitement (sinon "ingest" repond 401).
+grant select, insert, update, delete on public.devices, public.telemetry, public.alerts to service_role;
+grant usage, select on all sequences in schema public to service_role;
+grant select on public.telemetry, public.alerts to authenticated;
+
 -- La cle ne doit pas etre lisible depuis le tableau de bord
 -- (un retrait par colonne est sans effet tant que le droit existe sur la table :
 --  on retire le droit global puis on redonne colonne par colonne)

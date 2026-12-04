@@ -190,10 +190,10 @@ static void snifferLoop() {
   }
   Serial.println("ms,id,ext,dlc,b0,b1,b2,b3,b4,b5,b6,b7");
   if (log) log.println("ms,id,ext,dlc,b0,b1,b2,b3,b4,b5,b6,b7");
-#if SNIFFER_WEB
+#if SNIFFER_MODE && SNIFFER_WEB
   snifweb::begin(&canFrameCount, (bool)log, name);
 #endif
-#if SNIFFER_WEB
+#if SNIFFER_MODE && SNIFFER_WEB
   // GPS sur la page web : on allume le modem pour son recepteur GNSS seulement
   // (pas de reseau cellulaire, pas besoin de carte SIM).
   modemPowerOn();
@@ -244,7 +244,7 @@ static void snifferLoop() {
       log.flush();
       lastFlush = now;
     }
-#if SNIFFER_WEB
+#if SNIFFER_MODE && SNIFFER_WEB
     static uint32_t lastWebStat = 0;
     static twai_status_info_t webSt = {};
     if (now - lastWebStat > 500) { twai_get_status_info(&webSt); lastWebStat = now; }
@@ -583,6 +583,15 @@ static bool httpsPost(const String &body, String &response, int &status) {
   response = "";
   modem.sendAT(GF("+HTTPTERM"));
   modem.waitResponse(2000);
+  // Contexte TLS 0 : toutes versions TLS, pas de verification du certificat,
+  // et SNI active (Supabase/Cloudflare refuse la poignee de main sans SNI :
+  // sinon +HTTPACTION renvoie 715).
+  modem.sendAT(GF("+CSSLCFG=\"sslversion\",0,4"));
+  modem.waitResponse(2000);
+  modem.sendAT(GF("+CSSLCFG=\"authmode\",0,0"));
+  modem.waitResponse(2000);
+  modem.sendAT(GF("+CSSLCFG=\"enableSNI\",0,1"));
+  if (modem.waitResponse(2000) != 1) Serial.println("# modem : SNI non supporte par ce firmware");
   modem.sendAT(GF("+HTTPINIT"));
   if (modem.waitResponse(10000) != 1) return false;
 
@@ -590,6 +599,8 @@ static bool httpsPost(const String &body, String &response, int &status) {
   do {
     modem.sendAT(GF("+HTTPPARA=\"URL\",\""), INGEST_URL, GF("\""));
     if (modem.waitResponse(5000) != 1) break;
+    modem.sendAT(GF("+HTTPPARA=\"SSLCFG\",0"));
+    modem.waitResponse(5000);
     modem.sendAT(GF("+HTTPPARA=\"CONTENT\",\"application/json\""));
     if (modem.waitResponse(5000) != 1) break;
     modem.sendAT(GF("+HTTPDATA="), body.length(), GF(",10000"));
