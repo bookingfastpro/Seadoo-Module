@@ -29,6 +29,15 @@
   button.ghost { background: transparent; color: var(--text); border-color: var(--line); font-weight: 400; }
   button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .status { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 6px; }
+  .st { display: grid; grid-template-columns: 10px 64px 1fr; column-gap: 8px; align-items: baseline; }
+  .st b { font-size: 12px; font-weight: 500; color: var(--muted); }
+  .st small { grid-column: 3; color: var(--muted); font-size: 12px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); align-self: center; }
+  .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 15px; margin-right: 4px; vertical-align: -2px; }
+  .bars i { width: 4px; border-radius: 1px; background: var(--line); }
+  .bars i.on { background: var(--text); }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
   #login { max-width: 340px; margin: 12vh auto; padding: 0 16px; display: grid; gap: 10px; }
   #alerts li { margin-bottom: 6px; }
   #alerts { padding-left: 18px; margin: 6px 0 0; }
@@ -88,18 +97,74 @@ function ago(ts) {
   return `il y a ${Math.round(s / 86400)} j`;
 }
 
+// ---------- Etat du module : boitier, 4G, GPS, bus CAN ----------
+function uptimeTxt(s) {
+  if (s == null) return '—';
+  if (s < 120) return `${s} s`;
+  if (s < 7200) return `${Math.round(s / 60)} min`;
+  return `${(s / 3600).toFixed(1)} h`;
+}
+function statusLine(level, title, value, detail) {
+  return `<div class="st"><span class="dot ${level}"></span><b>${title}</b><span>${value}</span>${detail ? `<small>${detail}</small>` : ''}</div>`;
+}
+function statusBlock(d, t, lastFixTs) {
+  const sniff = d.current_mode === 'sniffer';
+  // Le modem renvoie parfois le nom en double ("F-Bouygues Telecom Bouygues Telecom").
+  const op = t.operator ? t.operator.replace(/^F-/, '').replace(/^(.+) \1$/, '$1') : '';
+  const ageS = d.last_seen ? (Date.now() - new Date(d.last_seen)) / 1000 : Infinity;
+  const parked = d.parked_interval_s || 1800;
+  // Boitier : en suivi a l'arret il dort entre deux reveils, ce n'est pas une panne.
+  let mod;
+  if (ageS < (sniff ? 180 : 120)) mod = statusLine('ok', 'Boîtier', 'en ligne', `${sniff ? 'sniffer' : 'suivi'} · démarré depuis ${uptimeTxt(t.uptime_s)}`);
+  else if (!sniff && ageS < parked + 600) mod = statusLine('ok', 'Boîtier', 'en veille', `prochain réveil dans ~${Math.max(1, Math.round((parked - ageS) / 60))} min`);
+  else mod = statusLine('bad', 'Boîtier', 'hors ligne', `dernier contact ${ago(d.last_seen)}`);
+
+  // 4G : qualite AT+CSQ de 0 a 31 (99 = inconnu), dBm = -113 + 2 x valeur.
+  let net;
+  const q = t.rssi;
+  if (q == null || q === 99) net = statusLine('warn', '4G', 'signal inconnu', esc(op));
+  else {
+    const lvl = q >= 20 ? ['ok', 'excellent'] : q >= 15 ? ['ok', 'bon'] : q >= 10 ? ['warn', 'moyen'] : ['bad', 'faible'];
+    const bars = q >= 20 ? 4 : q >= 15 ? 3 : q >= 10 ? 2 : q > 0 ? 1 : 0;
+    net = statusLine(lvl[0], '4G', `<span class="bars">${[1, 2, 3, 4].map((i) => `<i class="${i <= bars ? 'on' : ''}" style="height:${3 + i * 3}px"></i>`).join('')}</span> ${lvl[1]}`, `${q}/31 · ${-113 + 2 * q} dBm${op ? ' · ' + esc(op) : ''}`);
+  }
+
+  // GPS
+  const sats = t.gps_sats != null ? `${t.gps_sats} satellites utilisés${t.gps_sats_view != null ? ` / ${t.gps_sats_view} visibles` : ''}` : '';
+  const gps = t.fix
+    ? statusLine('ok', 'GPS', 'position OK', [sats, t.hdop != null ? `précision ${Number(t.hdop).toFixed(1)}` : ''].filter(Boolean).join(' · '))
+    : statusLine('warn', 'GPS', 'pas de position', [sats || 'aucun satellite', lastFixTs ? `dernière position ${ago(lastFixTs)}` : 'jamais de position'].join(' · '));
+
+  // Bus CAN : des trames = bus vivant ; 0 trame + erreurs = cablage ou debit.
+  let can;
+  const frames = t.can_frames, errs = t.can_errors || 0, miss = t.can_missed || 0;
+  const extra = [errs ? `${errs} erreurs` : '', miss ? `${miss} perdues` : ''].filter(Boolean).join(' · ');
+  if (frames == null) can = statusLine('warn', 'Bus CAN', 'pas de donnée', 'firmware sans état CAN');
+  else if (t.can_alive) can = statusLine(miss ? 'warn' : 'ok', 'Bus CAN', 'actif', `${frames.toLocaleString('fr-FR')} trames${extra ? ' · ' + extra : ''}`);
+  else if (frames === 0 && errs > 0) can = statusLine('bad', 'Bus CAN', 'erreurs, aucune trame', `${errs} erreurs : vérifier CAN-H / CAN-L ou le débit (500 / 250 kbit/s)`);
+  else if (frames > 0) can = statusLine('ok', 'Bus CAN', 'silencieux', `${frames.toLocaleString('fr-FR')} trames reçues avant · jet-ski éteint`);
+  else can = statusLine('idle', 'Bus CAN', 'silencieux', 'aucune trame : jet-ski éteint ou boîtier non branché');
+
+  return `<div class="status">${mod}${net}${gps}${can}<div class="muted" style="font-size:12px">Relevé ${ago(t.ts)}</div></div>`;
+}
+
 async function refresh() {
   const { data, error } = await db.from('devices')
-    .select('id,name,mode,current_mode,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
+    .select('id,name,mode,current_mode,parked_interval_s,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
     .order('name');
   if (error) { $('devices').innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
   devices = data;
   if (!selected && devices.length) selected = devices[0].id;
 
   const latest = {};
+  const lastFix = {};
   await Promise.all(devices.map(async (d) => {
-    const r = await db.from('telemetry').select('*').eq('device_id', d.id).order('ts', { ascending: false }).limit(1);
+    const [r, f] = await Promise.all([
+      db.from('telemetry').select('*').eq('device_id', d.id).order('ts', { ascending: false }).limit(1),
+      db.from('telemetry').select('ts').eq('device_id', d.id).eq('fix', true).order('ts', { ascending: false }).limit(1),
+    ]);
     latest[d.id] = r.data?.[0];
+    lastFix[d.id] = f.data?.[0]?.ts;
   }));
 
   $('devices').innerHTML = devices.length ? '' : '<p class="muted">Aucun boîtier enregistré (voir docs/03-backend.md).</p>';
@@ -117,14 +182,13 @@ async function refresh() {
         <button data-act="mode" class="ghost">${d.mode === 'sniffer' ? 'Passer en suivi' : 'Passer en sniffer'}</button>
         ${modePending ? `<span class="muted">→ ${d.mode === 'sniffer' ? 'sniffer' : 'suivi'} au prochain contact${d.current_mode === 'tracker' ? ' (jusqu’à 30 min à l’arrêt)' : ' (~1 min)'}</span>` : ''}
       </div>
-      ${sniff ? `<div class="grid"><div><b>Trames CAN</b>${val(t.can_frames, '')}</div><div><b>Réseau</b>${val(t.rssi, ' /31')}</div><div><b>Position</b>${t.fix ? 'OK' : 'pas de fix'}</div></div>` : ''}
+      ${statusBlock(d, t, lastFix[d.id])}
       <div class="grid" ${sniff ? 'hidden' : ''}>
         <div><b>Vitesse</b>${val(t.speed_kmh ?? t.gps_speed_kmh, ' km/h')}</div>
         <div><b>Régime</b>${val(t.rpm, ' tr/min')}</div>
         <div><b>Carburant</b>${val(t.fuel_pct, ' %')}</div>
         <div><b>Heures moteur</b>${val(t.engine_hours, ' h', 1)}</div>
         <div><b>Batterie</b>${val(t.batt_v, ' V', 1)}</div>
-        <div><b>Réseau</b>${val(t.rssi, ' /31')}</div>
       </div>
       <div class="row">
         <button data-act="inhibit" class="${d.start_inhibit ? 'ghost' : 'danger'}">${d.start_inhibit ? 'Autoriser le démarrage' : 'Bloquer le démarrage'}</button>

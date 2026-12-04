@@ -66,6 +66,12 @@ Deno.serve(async (req) => {
     rssi: num(p.rssi),
     mode: mode,
     can_frames: num(p.can_frames),
+    gps_sats: num(p.gps_sats),
+    gps_sats_view: num(p.gps_sats_view),
+    operator: typeof p.operator === "string" ? p.operator.slice(0, 64) : null,
+    can_errors: num(p.can_errors),
+    can_missed: num(p.can_missed),
+    uptime_s: num(p.uptime_s),
   });
   if (error) return new Response(error.message, { status: 500 });
 

@@ -85,6 +85,7 @@ static uint32_t parkedIntervalS = PARKED_INTERVAL_S;
 // Mode courant, choisi a chaud depuis le tableau de bord et garde en memoire (NVS).
 // SNIFFER_MODE (config.h) ne sert plus que de valeur par defaut au premier demarrage.
 static bool snifferMode = SNIFFER_MODE;
+static int gpsSatsUsed = -1, gpsSatsView = -1;      // derniere lecture GNSS (-1 = inconnu)
 
 // ---------- CAN ----------
 static bool canStart() {
@@ -714,6 +715,8 @@ static bool acquireFix(bool waitFix, float &lat, float &lon, float &speed, float
   uint32_t t0 = millis();
   do {
     fix = modem.getGPS(&lat, &lon, &speed, &alt, &vsat, &usat, &acc);
+    gpsSatsUsed = usat;
+    gpsSatsView = vsat;
     if (fix || !waitFix) break;
     for (int i = 0; i < 20; i++) {                // 2 s entre deux essais, sans perdre de trames
       pollCan();
@@ -724,6 +727,21 @@ static bool acquireFix(bool waitFix, float &lat, float &lon, float &speed, float
   if (fix) collisionSetOwn(lat, lon, speed / 3.6f);  // speed en km/h -> m/s
 #endif
   return fix;
+}
+
+// Etat du boitier ajoute a chaque envoi (tableau de bord : 4G, GPS, bus CAN).
+static void addStatus(JsonDocument &doc) {
+  doc["uptime_s"] = millis() / 1000;
+  doc["can_frames"] = canFrameCount;
+  twai_status_info_t st;
+  if (twai_get_status_info(&st) == ESP_OK) {
+    doc["can_errors"] = st.bus_error_count;
+    doc["can_missed"] = st.rx_missed_count;
+  }
+  if (gpsSatsUsed >= 0) doc["gps_sats"] = gpsSatsUsed;
+  if (gpsSatsView >= 0) doc["gps_sats_view"] = gpsSatsView;
+  String op = modem.getOperator();
+  if (op.length()) doc["operator"] = op;
 }
 
 // Construit le JSON d'un point (identique pour HTTPS et MQTT).
@@ -742,6 +760,7 @@ static void buildReportBody(String &body, bool fix, float lat, float lon, float 
   doc["can_alive"] = canAlive();
   doc["inhibit_active"] = inhibitActive;
   doc["rssi"] = modem.getSignalQuality();
+  addStatus(doc);
   float vbat = readBatteryVolts();
   if (vbat >= 0) doc["batt_v"] = vbat;
   for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) {
@@ -868,8 +887,8 @@ static void snifferHeartbeat() {
     doc["lon"] = serialized(String((float)snifLon, 6));
   }
   doc["can_alive"] = canAlive();
-  doc["can_frames"] = canFrameCount;
   doc["rssi"] = modem.getSignalQuality();
+  addStatus(doc);
   String body, response;
   serializeJson(doc, body);
   int status = 0;
@@ -906,6 +925,8 @@ static void snifferNetTask(void *) {
         int vs = 0, us = 0;
         bool fix = modem.getGPS(&la, &lo, &sp, &al, &vs, &us, &ac);
         gpsState = fix ? 2 : 1;
+        gpsSatsUsed = us;
+        gpsSatsView = vs;
         if (fix) { snifLat = la; snifLon = lo; }
         snifFix = fix;
 #if SNIFFER_WEB
