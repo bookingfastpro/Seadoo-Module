@@ -928,7 +928,7 @@ function formDialog(html, okLabel, submit) {
   });
 }
 
-async function addModule() {
+async function addModule(prefill) {
   const cat = await loadCatalog();
   if (!cat.length) return toast('Aucun véhicule compatible dans le catalogue pour l’instant');
   let newId = null, pick = () => null;
@@ -961,7 +961,13 @@ async function addModule() {
     const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
     e.target.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v;
   };
-  $('aSerial').focus();
+  if (prefill?.serial) {          // QR code de l'etiquette : numero et code deja remplis
+    $('aSerial').value = prefill.serial;
+    $('aCode').value = prefill.code || '';
+    $('aName').focus();
+  } else {
+    $('aSerial').focus();
+  }
   if (!await p) return;
   toast('Module ajouté : son décodage lui est envoyé');
   await refresh();
@@ -1452,6 +1458,11 @@ function start() {
   }
   db.rpc('is_admin').then(({ data }) => { isAdmin = data === true; catalog = null; if (devices.length) renderPanel(); });
   refresh();
+  const pend = sessionStorage.getItem('nx-add');
+  if (pend) {
+    sessionStorage.removeItem('nx-add');
+    setTimeout(() => addModule(JSON.parse(pend)), 700);
+  }
 }
 
 $('loginForm').onsubmit = async (e) => {
@@ -1509,6 +1520,15 @@ $('signupForm').onsubmit = async (e) => {
 };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dec && !$('dialogHost').innerHTML) closeDecode(); });
 
+// QR code de l'etiquette : /app/#ajouter=NX-XXXXXXXX.XXXX-XXXX -> fenetre Ajouter pre-remplie
+// apres connexion (ou creation de compte).
+{
+  const m = location.hash.match(/^#ajouter=([^.]+)\.(.+)$/);
+  if (m) {
+    sessionStorage.setItem('nx-add', JSON.stringify({ serial: decodeURIComponent(m[1]), code: decodeURIComponent(m[2]) }));
+    history.replaceState(null, '', location.pathname);
+  }
+}
 db.auth.getSession().then(({ data }) => {
   if (data.session) return start();
   $('login').hidden = false;

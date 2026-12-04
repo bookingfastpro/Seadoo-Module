@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier NautiX — préparer un boîtier</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<style>
+  :root {
+    --foam: #E9F0EE; --surface: #F9FBFA; --ink: #0E2A3B; --ink-2: #4A6272; --ink-3: #7D93A0; --rule: #D3DFDC;
+    --buoy: #FFB400; --buoy-deep: #B87F00; --port: #D33A2C; --starboard: #148A5C; --lagoon: #0B7A8C; --amber: #C77A00;
+    --display: 'Big Shoulders Display', 'Arial Narrow', sans-serif; --text: 'Instrument Sans', system-ui, sans-serif;
+    --r-panel: 22px; --r-tile: 14px; --r-ctl: 10px;
+    --shadow: 0 18px 50px -18px rgba(14, 42, 59, .35); --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--foam); color: var(--ink); font: 15px/1.5 var(--text); -webkit-font-smoothing: antialiased; min-height: 100vh; }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--lagoon); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .muted { color: var(--ink-2); } .small { font-size: 13px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; }
+
+  /* Fond : carte marine */
+  .chart { position: fixed; inset: -10%; width: 120%; height: 120%; opacity: .45; pointer-events: none; z-index: 0; }
+
+  header { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px clamp(16px, 4vw, 40px) 8px; }
+  .wordmark { font-family: var(--display); font-weight: 800; font-size: 34px; line-height: .9; letter-spacing: .02em; margin: 0; }
+  .wordmark span { color: var(--buoy-deep); }
+  .wordmark small { font-family: var(--text); font-weight: 600; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); margin-left: 10px; vertical-align: middle; }
+
+  main { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start;
+         padding: 12px clamp(16px, 4vw, 40px) 40px; max-width: 1180px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+  .panel { background: var(--surface); border-radius: var(--r-panel); box-shadow: var(--shadow); padding: 24px clamp(18px, 3vw, 30px); }
+
+  /* Boutons (comme l'app) */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: var(--r-ctl);
+         border: 1.5px solid var(--ink); background: var(--ink); color: var(--foam); font-weight: 600; cursor: pointer;
+         transition: transform .15s var(--ease), background .2s, color .2s, border-color .2s; }
+  .btn:active { transform: scale(.97); }
+  .btn.buoy { background: var(--buoy); border-color: var(--buoy); color: var(--ink); }
+  .btn.line { background: transparent; color: var(--ink); border-color: var(--rule); }
+  .btn.line:hover { border-color: var(--ink-2); }
+  .btn.quiet { background: transparent; border-color: transparent; color: var(--ink-2); padding: 0 10px; }
+  .btn:disabled { opacity: .38; cursor: not-allowed; transform: none; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 18px; }
+
+  /* Etapes */
+  .steps { display: grid; gap: 10px; }
+  .step { border: 1.5px solid var(--rule); border-radius: var(--r-tile); background: #fff; overflow: hidden; transition: border-color .25s, box-shadow .25s; }
+  .step.current { border-color: var(--ink); box-shadow: 0 10px 30px -20px rgba(14, 42, 59, .6); }
+  .step-head { display: flex; align-items: center; gap: 14px; padding: 14px 18px; }
+  .step-num { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-family: var(--display); font-weight: 800; font-size: 18px;
+              background: var(--foam); color: var(--ink-2); transition: background .25s, color .25s; }
+  .step.current .step-num { background: var(--buoy); color: var(--ink); }
+  .step.done .step-num { background: var(--starboard); color: #fff; }
+  .step-title { font-family: var(--display); font-weight: 700; font-size: 22px; line-height: 1.05; margin: 0; }
+  .step-sub { color: var(--ink-3); font-size: 13px; }
+  .step-body { padding: 0 18px 20px 66px; animation: rise .35s var(--ease); }
+  @media (max-width: 560px) { .step-body { padding-left: 18px; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  .todo { margin: 0 0 14px; padding: 0; list-style: none; display: grid; gap: 8px; }
+  .todo li { display: flex; gap: 10px; align-items: flex-start; }
+  .todo li::before { content: ""; flex: none; width: 8px; height: 8px; margin-top: 8px; border-radius: 50%; background: var(--buoy); }
+
+  .field { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+  .field select, .field input { height: 46px; padding: 0 12px; border-radius: var(--r-ctl); border: 1.5px solid var(--rule); background: #fff; font-size: 15px; color: var(--ink); width: 100%; }
+  .field select:focus, .field input:focus { border-color: var(--lagoon); outline: none; box-shadow: 0 0 0 3px rgba(11, 122, 140, .18); }
+  .check-line { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 14px; cursor: pointer; }
+  .check-line input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--port); }
+
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--foam); color: var(--ink-2); }
+  .chip.ok { background: #DCEFE6; color: var(--starboard); } .chip.warn { background: #F8EAD2; color: var(--amber); } .chip.fail { background: #F7DEDB; color: var(--port); }
+
+  /* Progression */
+  .bar { height: 10px; border-radius: 99px; background: var(--foam); overflow: hidden; margin-top: 14px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--buoy); border-radius: 99px; transition: width .4s var(--ease); }
+  .bar.indet i { width: 35%; animation: slide 1.2s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+  .phase { margin-top: 10px; display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--ink-2); }
+  .phase .num { font-family: var(--display); font-weight: 800; font-size: 20px; color: var(--ink); }
+  .alert { margin-top: 14px; padding: 12px 14px; border-radius: var(--r-ctl); background: #F7DEDB; color: var(--port); font-weight: 600; font-size: 14px; }
+  .alert pre { margin: 8px 0 0; font-size: 11px; font-weight: 400; white-space: pre-wrap; color: var(--ink-2); max-height: 140px; overflow: auto; }
+
+  /* Identite */
+  .ident { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+  @media (max-width: 560px) { .ident { grid-template-columns: 1fr 1fr; } }
+  .tile { background: var(--foam); border-radius: var(--r-tile); padding: 10px 12px; min-width: 0; }
+  .tile b { display: block; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; }
+  .tile span { display: block; font-family: var(--display); font-weight: 800; font-size: 22px; line-height: 1.1; overflow-wrap: anywhere; }
+
+  /* Verifications */
+  .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .checks li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 4px; border-bottom: 1.5px solid #E2EBE8; }
+  .checks li:last-child { border-bottom: 0; }
+  .checks .ico { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--foam); color: var(--ink-3); font-weight: 800; font-size: 14px; }
+  .checks .run .ico { background: transparent; border: 3px solid var(--rule); border-top-color: var(--lagoon); animation: spin .8s linear infinite; }
+  .checks .ok .ico { background: var(--starboard); color: #fff; }
+  .checks .warn .ico { background: var(--amber); color: #fff; }
+  .checks .fail .ico { background: var(--port); color: #fff; }
+  .checks .skip .ico { background: var(--foam); color: var(--ink-3); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .checks .name { font-weight: 600; }
+  .checks .detail { display: block; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+  .checks .skip .name, .checks .skip .detail { color: var(--ink-3); }
+  .verdict { margin-top: 16px; padding: 14px 16px; border-radius: var(--r-tile); display: flex; gap: 12px; align-items: center; font-weight: 600; }
+  .verdict.ok { background: #DCEFE6; color: var(--starboard); } .verdict.warn { background: #F8EAD2; color: var(--amber); } .verdict.fail { background: #F7DEDB; color: var(--port); }
+  details.log { margin-top: 12px; } details.log summary { cursor: pointer; color: var(--ink-3); font-size: 13px; }
+  details.log pre { font-size: 11px; background: var(--foam); border-radius: var(--r-ctl); padding: 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; margin: 8px 0 0; }
+
+  /* Etiquette */
+  .label-wrap { display: flex; gap: 22px; flex-wrap: wrap; align-items: flex-start; }
+  .label { width: 340px; max-width: 100%; aspect-ratio: 62 / 29; background: #fff; border: 1.5px solid var(--ink); border-radius: 12px; padding: 12px 14px;
+           display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+  .label .lw { font-family: var(--display); font-weight: 800; font-size: 26px; line-height: .9; }
+  .label .lw span { color: var(--buoy-deep); }
+  .label dl { margin: 8px 0 0; display: grid; gap: 2px; }
+  .label dt { font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; }
+  .label dd { margin: 0 0 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 17px; letter-spacing: .06em; }
+  .label .qr svg { display: block; width: 92px; height: 92px; }
+  .label .qr:empty { display: none; }
+
+  /* Registre */
+  aside h2 { font-family: var(--display); font-weight: 800; font-size: 26px; margin: 0 0 4px; }
+  .reg { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; max-height: 60vh; overflow: auto; }
+  .reg li { background: #fff; border: 1.5px solid #E2EBE8; border-radius: var(--r-tile); padding: 10px 12px; display: grid; gap: 2px; }
+  .reg .top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .reg .mono { font-weight: 700; }
+  .empty { color: var(--ink-3); font-size: 14px; padding: 8px 0; }
+  .settings { margin-top: 18px; border-top: 1.5px solid #E2EBE8; padding-top: 14px; }
+
+  /* Impression : seulement l'etiquette, au format 62 x 29 mm */
+  @media print {
+    @page { size: 62mm 29mm; margin: 0; }
+    body { background: #fff; }
+    body * { visibility: hidden; }
+    .chart, header, aside { display: none; }
+    #printLabel, #printLabel * { visibility: visible; }
+    #printLabel { position: fixed; left: 0; top: 0; width: 62mm; height: 29mm; border: 0; border-radius: 0; padding: 2.5mm 3mm; }
+    #printLabel .lw { font-size: 6mm; } #printLabel dd { font-size: 3.6mm; } #printLabel dt { font-size: 1.8mm; }
+    #printLabel .qr svg { width: 22mm; height: 22mm; }
+  }
+</style>
+</head>
+<body>
+<svg class="chart" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <g fill="none" stroke="#B9CDCA" stroke-width="1.5">
+    <path d="M-20 120 C120 80 220 170 360 130 S600 60 820 120"/><path d="M-20 170 C130 130 230 220 370 180 S610 110 820 170"/>
+    <path d="M-20 230 C140 190 240 280 380 240 S620 170 820 230"/><path d="M-20 300 C150 260 250 350 390 310 S630 240 820 300"/>
+    <path d="M-20 380 C160 340 260 430 400 390 S640 320 820 380"/><path d="M-20 470 C170 430 270 520 410 480 S650 410 820 470"/>
+  </g>
+</svg>
+
+<header>
+  <h1 class="wordmark">Nauti<span>X</span><small>Atelier</small></h1>
+  <span class="muted small" id="portState"></span>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="steps" id="steps"></div>
+  </section>
+
+  <aside class="panel">
+    <h2>Boîtiers préparés</h2>
+    <span class="muted small">Registre local : <code>tools/etiquettes/boitiers.csv</code></span>
+    <ul class="reg" id="reg"></ul>
+    <div class="settings">
+      <label class="field">Adresse de l'app <span style="font-weight:400;color:var(--ink-3)">(pour le QR code de l'étiquette)</span>
+        <input id="appUrl" type="url" placeholder="https://app.exemple.fr" autocomplete="off"></label>
+    </div>
+  </aside>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const CHECKS = [
+  ['accu', 'Accu du boîtier', 'Fait vivre le boîtier contact coupé'],
+  ['modem', 'Modem 4G', ''],
+  ['sim', 'Carte SIM', ''],
+  ['reseau', 'Réseau 4G', ''],
+  ['data', 'Connexion internet', ''],
+  ['serveur', 'Serveur NautiX', 'Enregistre le boîtier'],
+  ['gps', 'GPS', 'Jusqu\'à 60 s'],
+  ['can', 'Bus CAN', ''],
+];
+
+const st = {
+  step: 1, port: localStorage.getItem('nx-port') || '', ports: [], pio: true,
+  erase: false, flash: null,            // { phase, pct, log, error, tail, done }
+  ident: null, checks: {}, test: null, // test: { running, verdict, error, log: [] }
+};
+
+// ---------- Etapes ----------
+const STEPS = [
+  { n: 1, title: 'Brancher le boîtier', sub: 'USB-C, carte SIM, antennes, accu' },
+  { n: 2, title: 'Installer le logiciel', sub: 'Le même pour tous les boîtiers' },
+  { n: 3, title: 'Vérifier le boîtier', sub: 'Accu, 4G, serveur, GPS, CAN' },
+  { n: 4, title: 'Étiquette', sub: 'Numéro de série et code d\'appairage' },
+];
+
+function render() {
+  $('steps').innerHTML = STEPS.map((s) => {
+    const cls = s.n === st.step ? 'current' : s.n < st.step ? 'done' : '';
+    return `<article class="step ${cls}">
+      <div class="step-head"><span class="step-num">${s.n < st.step ? '✓' : s.n}</span>
+        <div><h2 class="step-title">${s.title}</h2><div class="step-sub">${s.n < st.step ? doneNote(s.n) : s.sub}</div></div></div>
+      ${s.n === st.step ? `<div class="step-body">${body(s.n)}</div>` : ''}
+    </article>`;
+  }).join('');
+  wire();
+}
+
+function doneNote(n) {
+  if (n === 1) return `Port ${esc(st.port)}`;
+  if (n === 2) return st.flash?.done ? 'Logiciel installé' : 'Déjà installé';
+  if (n === 3) return st.test?.verdict ? `Vérifications : ${esc(st.test.verdict)}` : 'Fait';
+  return '';
+}
+
+function body(n) {
+  if (n === 1) {
+    const opts = st.ports.map((p) => `<option value="${esc(p.port)}" ${p.port === st.port ? 'selected' : ''}>${esc(p.port)} — ${esc(p.desc)}${p.likely ? ' (boîtier probable)' : ''}</option>`).join('');
+    return `<ul class="todo">
+        <li>Carte SIM insérée, sans code PIN</li>
+        <li>Antennes 4G et GPS vissées</li>
+        <li>Accu 18650 en place (chargé de préférence)</li>
+        <li>Boîtier relié au PC par le câble USB-C</li>
+      </ul>
+      <label class="field">Port du boîtier
+        <select id="portSel">${opts || '<option value="">Aucun port détecté : brancher le câble…</option>'}</select></label>
+      ${st.pio ? '' : '<div class="alert">PlatformIO introuvable : lancer l\'atelier avec <code>tools/atelier.cmd</code>.</div>'}
+      <div class="actions"><button class="btn buoy" id="go1" ${st.port ? '' : 'disabled'}>Continuer</button>
+        <span class="muted small">La liste se met à jour toute seule.</span></div>`;
+  }
+  if (n === 2) {
+    const f = st.flash;
+    const running = f && !f.done && !f.error;
+    return `<p class="muted" style="margin:0">Compile et installe le logiciel NautiX par le câble (1 à 2 min la première fois). Le boîtier crée ensuite son numéro de série et son code à son premier démarrage.</p>
+      <label class="check-line"><input type="checkbox" id="erase" ${st.erase ? 'checked' : ''} ${running ? 'disabled' : ''}>
+        <span><b>Boîtier recyclé : tout effacer</b><br><span class="muted small">Efface l'identité : le boîtier aura un nouveau code d'appairage. À ne faire que pour un boîtier repris à un client et retiré de son compte.</span></span></label>
+      ${f ? `<div class="bar ${f.pct == null && !f.done && !f.error ? 'indet' : ''}"><i style="width:${f.done ? 100 : f.pct ?? 0}%"></i></div>
+        <div class="phase"><span>${esc(f.done ? 'Logiciel installé' : f.phase || 'Préparation')}${f.log ? ` · <span class="muted">${esc(f.log)}</span>` : ''}</span><span class="num">${f.done ? 100 : f.pct ?? ''}${f.pct != null || f.done ? ' %' : ''}</span></div>` : ''}
+      ${f?.error ? `<div class="alert">${esc(f.error)}${f.tail ? `<pre>${esc(f.tail.join('\n'))}</pre>` : ''}</div>` : ''}
+      <div class="actions">
+        ${f?.done ? '<button class="btn buoy" id="go2">Continuer</button>'
+          : `<button class="btn buoy" id="flash" ${running ? 'disabled' : ''}>${f?.error ? 'Réessayer' : 'Installer le logiciel'}</button>
+             <button class="btn quiet" id="skip2" ${running ? 'disabled' : ''}>Déjà installé, passer</button>`}
+        <button class="btn quiet" id="back" ${running ? 'disabled' : ''}>Retour</button>
+      </div>`;
+  }
+  if (n === 3) {
+    const t = st.test;
+    const id = st.ident;
+    const rows = CHECKS.map(([k, name, hint]) => {
+      const c = st.checks[k];
+      const state = c?.state || 'wait';
+      const ico = { ok: '✓', warn: '!', fail: '✕', skip: '–', run: '', wait: '' }[state];
+      const chip = { ok: '<span class="chip ok">OK</span>', warn: '<span class="chip warn">À vérifier</span>', fail: '<span class="chip fail">Échec</span>', skip: '<span class="chip">Sauté</span>', run: '<span class="chip">En cours</span>', wait: '' }[state];
+      return `<li class="${state}"><span class="ico">${ico}</span><span><span class="name">${name}</span><span class="detail">${esc(c?.detail || hint)}</span></span>${chip}</li>`;
+    }).join('');
+    const v = t?.verdict;
+    const vClass = v ? (v.startsWith('échec') ? 'fail' : v === 'ok' ? 'ok' : 'warn') : '';
+    const vText = vClass === 'ok' ? 'Tout est bon : le boîtier est prêt.'
+      : vClass === 'warn' ? 'Boîtier prêt, avec des points à surveiller.'
+      : 'Le boîtier n\'est pas prêt : corriger les points en rouge, puis recommencer.';
+    return `${id ? `<div class="ident">
+        <div class="tile"><b>N° de série</b><span class="mono">${esc(id.serial)}</span></div>
+        <div class="tile"><b>Code</b><span class="mono">${esc(id.code)}</span></div>
+        <div class="tile"><b>Logiciel</b><span>${esc(id.fw.slice(0, 7))}</span></div>
+      </div>${id.legacy ? `<p class="muted small" style="margin:-6px 0 12px">Boîtier déjà en service : il garde son ancien identifiant (${esc(id.id)}).</p>` : ''}` : ''}
+      ${!t ? '<p class="muted" style="margin:0 0 12px">Le boîtier redémarre en mode atelier et se teste tout seul (2 à 4 min). Laisser le câble branché.</p>' : ''}
+      <ul class="checks">${rows}</ul>
+      ${v ? `<div class="verdict ${vClass}">${vText}</div>` : ''}
+      ${t?.error ? `<div class="alert">${esc(t.error)}</div>` : ''}
+      ${t?.log?.length ? `<details class="log"><summary>Journal du boîtier</summary><pre>${esc(t.log.join('\n'))}</pre></details>` : ''}
+      <div class="actions">
+        ${t?.running ? '<button class="btn" disabled>Vérification en cours…</button>'
+          : `<button class="btn ${v && vClass !== 'fail' ? 'line' : 'buoy'}" id="test">${t ? 'Recommencer' : 'Lancer les vérifications'}</button>
+             ${v && vClass !== 'fail' ? '<button class="btn buoy" id="go3">Continuer</button>' : ''}
+             ${v && vClass === 'fail' && id ? '<button class="btn quiet" id="go3">Continuer quand même</button>' : ''}`}
+        <button class="btn quiet" id="back" ${t?.running ? 'disabled' : ''}>Retour</button>
+      </div>`;
+  }
+  if (n === 4) {
+    const id = st.ident;
+    return `<div class="label-wrap">
+        ${labelHtml(id, 'printLabel')}
+        <div style="flex:1;min-width:220px">
+          <p style="margin:0 0 8px">Coller l'étiquette sur le boîtier : le client en a besoin pour l'ajouter à son compte.</p>
+          <p class="muted small" style="margin:0">${$('appUrl').value ? 'Le QR code ouvre l\'app avec le numéro et le code déjà remplis.' : 'Ajouter l\'adresse de l\'app (à droite) pour avoir un QR code sur l\'étiquette.'}</p>
+          <p class="muted small">Le boîtier est noté dans le registre. Ensuite : le débrancher, il est prêt à être livré.</p>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn buoy" id="print">Imprimer l'étiquette</button>
+        <button class="btn line" id="next">Préparer un autre boîtier</button>
+        <button class="btn quiet" id="back">Retour</button>
+      </div>`;
+  }
+  return '';
+}
+
+function labelHtml(id, domId) {
+  const url = $('appUrl').value.trim().replace(/\/+$/, '');
+  let qr = '';
+  if (url && window.qrcode) {
+    const q = qrcode(0, 'M');
+    q.addData(`${url}/app/#ajouter=${encodeURIComponent(id.serial)}.${encodeURIComponent(id.code)}`);
+    q.make();
+    qr = q.createSvgTag({ cellSize: 3, margin: 0, scalable: true });
+  }
+  return `<div class="label" id="${domId}"><div>
+      <div class="lw">Nauti<span>X</span></div>
+      <dl><dt>N° de série</dt><dd>${esc(id.serial)}</dd><dt>Code d'appairage</dt><dd>${esc(id.code)}</dd></dl>
+    </div><div class="qr">${qr}</div></div>`;
+}
+
+function wire() {
+  const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
+  const sel = $('portSel');
+  if (sel) sel.onchange = () => { st.port = sel.value; localStorage.setItem('nx-port', st.port); render(); };
+  const er = $('erase');
+  if (er) er.onchange = () => { st.erase = er.checked; };
+  on('go1', () => { if (!st.port && $('portSel')) st.port = $('portSel').value; localStorage.setItem('nx-port', st.port); go(2); });
+  on('flash', flash);
+  on('skip2', () => { st.flash = null; go(3); });
+  on('go2', () => go(3));
+  on('test', runTest);
+  on('go3', () => go(4));
+  on('print', () => window.print());
+  on('next', () => { Object.assign(st, { flash: null, ident: null, checks: {}, test: null, erase: false }); go(1); });
+  on('back', () => go(st.step - 1));
+}
+function go(n) { st.step = Math.max(1, Math.min(4, n)); render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+
+// ---------- Actions ----------
+function stream(url, handlers) {
+  const es = new EventSource(url);
+  for (const [ev, fn] of Object.entries(handlers)) es.addEventListener(ev, (e) => fn(JSON.parse(e.data)));
+  es.onerror = () => { es.close(); handlers.closed?.(); };
+  return es;
+}
+
+function flash() {
+  if (st.erase && !confirm('Tout effacer ? Le boîtier aura un nouveau numéro d\'appairage : l\'ancienne étiquette ne sera plus valable.')) return;
+  st.flash = { phase: 'Démarrage', pct: null };
+  render();
+  const es = stream(`/api/flash?port=${encodeURIComponent(st.port)}&erase=${st.erase ? 1 : 0}`, {
+    phase: (d) => { st.flash.phase = d.label; st.flash.pct = null; render(); },
+    log: (d) => { st.flash.log = d.line.replace(/^\s+/, '').slice(0, 70); render(); },
+    progress: (d) => { st.flash.pct = d.pct; st.flash.phase = 'Écriture dans le boîtier'; render(); },
+    done: () => { st.flash.done = true; es.close(); render(); },
+    fail: (d) => { st.flash.error = d.msg; st.flash.tail = d.tail; es.close(); render(); },
+    closed: () => { if (!st.flash.done && !st.flash.error) { st.flash.error = 'Connexion à l\'atelier perdue.'; render(); } },
+  });
+}
+
+function runTest() {
+  st.checks = {};
+  st.test = { running: true, log: [] };
+  render();
+  const es = stream(`/api/test?port=${encodeURIComponent(st.port)}`, {
+    ident: (d) => { st.ident = d; render(); loadReg(); },
+    check: (d) => { st.checks[d.step] = d; render(); },
+    log: (d) => { st.test.log.push(d.line); if (st.test.log.length > 300) st.test.log.shift(); },
+    done: (d) => { st.test.running = false; st.test.verdict = d.verdict; es.close(); render(); loadReg(); },
+    fail: (d) => { st.test.running = false; st.test.error = d.msg; es.close(); render(); },
+    closed: () => { if (st.test.running) { st.test.running = false; st.test.error = 'Connexion à l\'atelier perdue.'; render(); } },
+  });
+}
+
+// ---------- Ports et registre ----------
+async function pollPorts() {
+  try {
+    const r = await (await fetch('/api/ports')).json();
+    const sig = JSON.stringify(r.ports);
+    st.pio = r.pio;
+    const here = r.ports.some((p) => p.port === st.port);
+    $('portState').textContent = st.port ? (here ? `Boîtier sur ${st.port}` : `${st.port} débranché`) : '';
+    if (sig !== JSON.stringify(st.ports)) {
+      st.ports = r.ports;
+      if (!st.port || !here) st.port = (r.ports.find((p) => p.likely) || r.ports[0] || {}).port || st.port;
+      if (st.step === 1) render();
+    }
+  } catch { $('portState').textContent = 'Atelier arrêté : relancer tools/atelier.cmd'; }
+}
+
+async function loadReg() {
+  const { rows } = await (await fetch('/api/registre')).json();
+  $('reg').innerHTML = rows.length ? rows.map((r) => {
+    const v = r.verifications || '';
+    const cls = !v ? '' : v.startsWith('échec') ? 'fail' : v === 'ok' ? 'ok' : 'warn';
+    return `<li><div class="top"><span class="mono">${esc(r.serie)}</span>${v ? `<span class="chip ${cls}">${cls === 'ok' ? 'Vérifié' : cls === 'warn' ? 'À surveiller' : 'Échec'}</span>` : '<span class="chip">Non vérifié</span>'}</div>
+      <span class="muted small">Code <span class="mono">${esc(r.code)}</span> · ${esc(r.date)}</span></li>`;
+  }).join('') : '<li class="empty" style="background:none;border:0">Aucun boîtier préparé pour l\'instant.</li>';
+}
+
+$('appUrl').value = localStorage.getItem('nx-app') || '';
+$('appUrl').oninput = () => { localStorage.setItem('nx-app', $('appUrl').value.trim()); if (st.step === 4) render(); };
+render();
+pollPorts();
+setInterval(pollPorts, 2000);
+loadReg();
+</script>
+</body>
+</html>

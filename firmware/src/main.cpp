@@ -36,6 +36,9 @@
 // demarrage (voir loadIdentity). Un ancien config.h avec DEVICE_ID/DEVICE_KEY sert
 // seulement a reprendre l'identite d'un boitier deja en service.
 static String devId, devKey, devSerial, claimCode, claimHash;
+#ifndef NAUTIX_PRODUCTION
+#define NAUTIX_PRODUCTION 0   // 1 = logiciel des boitiers neufs (env production) : jamais d'identite en dur
+#endif
 static const char FW_MARK[] = "NAUTIX-FW:t-sim7600";   // reconnu par le panel avant une mise a jour
 
 #ifndef SNIFFER_WEB
@@ -1562,7 +1565,7 @@ static void loadIdentity() {
   devSerial = s;
   devId = prefs.getString("dev_id", "");
   devKey = prefs.getString("dev_key", "");
-#if defined(DEVICE_ID) && defined(DEVICE_KEY)
+#if defined(DEVICE_ID) && defined(DEVICE_KEY) && !NAUTIX_PRODUCTION
   if (!devId.length()) {               // boitier deja en service : on garde son identite
     devId = DEVICE_ID;
     devKey = DEVICE_KEY;
@@ -1586,6 +1589,174 @@ static void loadIdentity() {
   claimHash = sha256Hex(claimCode);
 }
 
+// ---------- Mode atelier ----------
+// L'outil d'atelier (tools/atelier.py) envoie "ATELIER" juste apres un redemarrage :
+// le boitier reste alors eveille et repond aux commandes TEST, ID et REBOOT. Chaque
+// verification est envoyee sur une ligne "#T {json}" ; la fin du test par "#FIN".
+static bool workshopRequested() {
+  String l;
+  uint32_t t0 = millis();
+  while (millis() - t0 < 1200) {
+    while (Serial.available()) {
+      char c = Serial.read();
+      if (c == '\n' || c == '\r') {
+        if (l.indexOf("ATELIER") >= 0) return true;
+        l = "";
+      } else if (l.length() < 32) {
+        l += c;
+      }
+    }
+    delay(5);
+  }
+  return false;
+}
+
+static void wsCheck(const char *step, const char *state, const String &detail) {
+  JsonDocument d;
+  d["step"] = step;
+  d["state"] = state;      // run | ok | warn | fail | skip
+  d["detail"] = detail;
+  Serial.print("#T ");
+  serializeJson(d, Serial);
+  Serial.println();
+}
+
+static void wsIdentity() {
+  JsonDocument d;
+  d["serial"] = devSerial;
+  d["code"] = claimCode.substring(0, 4) + "-" + claimCode.substring(4);
+  d["fw"] = fwVersion();
+  d["id"] = devId;
+  d["mark"] = FW_MARK;
+  d["legacy"] = devId != devSerial;   // identite reprise d'un ancien boitier
+  Serial.print("#ATELIER ");
+  serializeJson(d, Serial);
+  Serial.println();
+}
+
+static void wsSkip(const char *const *steps, int n, const char *why) {
+  for (int i = 0; i < n; i++) wsCheck(steps[i], "skip", why);
+}
+
+static void workshopTest() {
+  // 1. Accu du boitier (le fait vivre contact coupe)
+  float vb = boardVolts(BOARD_BAT_ADC);
+  String vs = String(vb, 2) + " V";
+  if (vb < 1) wsCheck("accu", "fail", vs + " : accu absent ou mort");
+  else if (vb < 3.3) wsCheck("accu", "fail", vs + " : à recharger avant livraison");
+  else if (vb < 3.6) wsCheck("accu", "warn", vs + " : un peu faible, laisser charger");
+  else wsCheck("accu", "ok", vs);
+
+  // 2. Modem 4G
+  wsCheck("modem", "run", "Démarrage du modem (15 s)");
+  if (!modemReady) modemPowerOn();
+  bool up = false;
+  for (int i = 0; i < 30 && !up; i++) up = modem.testAT(1000);
+  if (!up || !modem.init()) {
+    wsCheck("modem", "fail", "Le modem 4G ne répond pas");
+    static const char *const rest[] = {"sim", "reseau", "data", "serveur", "gps"};
+    wsSkip(rest, 5, "Modem hors service");
+  } else {
+    modemReady = true;
+    wsCheck("modem", "ok", "IMEI " + modem.getIMEI());
+
+    // 3. Carte SIM
+    SimStatus ss = modem.getSimStatus();
+    bool simOk = ss == SIM_READY;
+    if (!simOk) {
+      wsCheck("sim", "fail", ss == SIM_LOCKED ? "Code PIN actif : le retirer (téléphone)" : "Carte SIM absente ou mal insérée");
+      static const char *const rest[] = {"reseau", "data", "serveur"};
+      wsSkip(rest, 3, "Pas de carte SIM");
+    } else {
+      wsCheck("sim", "ok", "ICCID " + modem.getSimCCID());
+
+      // 4. Reseau 4G
+      wsCheck("reseau", "run", "Recherche du réseau (jusqu'à 90 s)");
+      bool net = modem.isNetworkConnected() || modem.waitForNetwork(90000L);
+      int csq = modem.getSignalQuality();
+      String sig = csq == 99 ? String("signal inconnu") : "signal " + String(csq) + "/31";
+      if (!net) {
+        wsCheck("reseau", "fail", "Pas de réseau (" + sig + ") : antenne 4G branchée ?");
+        static const char *const rest[] = {"data", "serveur"};
+        wsSkip(rest, 2, "Pas de réseau");
+      } else {
+        wsCheck("reseau", csq >= 10 && csq != 99 ? "ok" : "warn",
+                modem.getOperator() + " · " + sig + (csq < 10 || csq == 99 ? " (faible)" : ""));
+
+        // 5. Connexion data (APN)
+        wsCheck("data", "run", "Connexion internet");
+        if (!modem.isGprsConnected() && !modem.gprsConnect(APN, APN_USER, APN_PASS)) {
+          wsCheck("data", "fail", String("Connexion refusée : vérifier l'APN (") + APN + ")");
+          wsCheck("serveur", "skip", "Pas d'internet");
+        } else {
+          wsCheck("data", "ok", String("APN ") + APN);
+
+          // 6. Serveur : ce premier contact enregistre le boitier (sans proprietaire)
+          wsCheck("serveur", "run", "Envoi au serveur");
+          String body, resp;
+          int st = 0;
+          buildReportBody(body, false, 0, 0, 0, 0);
+          bool ok = httpsPost(body, resp, st) && st == 200;
+          if (ok) wsCheck("serveur", "ok", "Boîtier enregistré, prêt à être ajouté à un compte");
+          else if (st == 401) wsCheck("serveur", "fail", "Clé refusée : ce numéro existe déjà sur le serveur avec une autre clé");
+          else wsCheck("serveur", "fail", st ? "Réponse du serveur : " + String(st) : String("Serveur injoignable"));
+        }
+      }
+    }
+
+    // 7. GPS (independant de la carte SIM)
+    modem.enableGPS();
+    float lat = 0, lon = 0, speed = 0, alt = 0, acc = 0;
+    int vsat = 0, usat = 0;
+    bool fix = false;
+    uint32_t t0 = millis(), lastNote = 0;
+    while (!fix && millis() - t0 < 60000) {
+      fix = modem.getGPS(&lat, &lon, &speed, &alt, &vsat, &usat, &acc);
+      if (!fix && millis() - lastNote > 5000) {
+        lastNote = millis();
+        wsCheck("gps", "run", "Recherche des satellites : " + String((millis() - t0) / 1000) + " s / 60");
+      }
+      if (!fix) delay(2000);
+    }
+    if (fix) wsCheck("gps", "ok", "Position trouvée, " + String(usat) + " satellites");
+    else if (vsat > 0) wsCheck("gps", "warn", String(vsat) + " satellites vus, pas encore de position : approcher d'une fenêtre");
+    else wsCheck("gps", "warn", "Aucun satellite : normal en intérieur, vérifier l'antenne GPS");
+  }
+
+  // 8. Bus CAN
+  twai_status_info_t cs;
+  if (twai_get_status_info(&cs) != ESP_OK || cs.state != TWAI_STATE_RUNNING) {
+    wsCheck("can", "fail", "Contrôleur CAN arrêté");
+  } else if (canFrameCount > 0) {
+    wsCheck("can", "ok", String((unsigned long)canFrameCount) + " trames reçues");
+  } else {
+    wsCheck("can", "warn", "Contrôleur prêt, aucun bus branché (normal à l'atelier)");
+  }
+  Serial.println("#FIN");
+}
+
+static void workshopLoop() {
+  Serial.println("# Mode atelier : le boitier reste eveille (TEST, ID, REBOOT)");
+  wsIdentity();
+  String l;
+  for (;;) {
+    pollCan();
+    while (Serial.available()) {
+      char c = Serial.read();
+      if (c == '\n' || c == '\r') {
+        l.trim();
+        if (l == "TEST") workshopTest();
+        else if (l == "ID" || l == "ATELIER") wsIdentity();
+        else if (l == "REBOOT") ESP.restart();
+        l = "";
+      } else if (l.length() < 32) {
+        l += c;
+      }
+    }
+    delay(5);
+  }
+}
+
 // ---------- Programme principal ----------
 void setup() {
   Serial.begin(115200);
@@ -1607,6 +1778,7 @@ void setup() {
   Serial.printf("Demarrage : %s | accu du boitier %.2f V\n", resetReasonText(), boardVolts(BOARD_BAT_ADC));
 
   if (!canStart()) Serial.println("Echec demarrage CAN");
+  if (workshopRequested()) workshopLoop();   // outil d'atelier : ne revient jamais
 
   if (snifferMode) snifferLoop();   // ne revient jamais
 

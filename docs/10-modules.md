@@ -11,13 +11,26 @@ premier démarrage, son identité :
 
 ## À l'atelier : préparer un boîtier neuf
 
-1. `firmware/include/config.h` sans `DEVICE_ID` ni `DEVICE_KEY`, avec
-   `VEHICLE_PROFILE "profiles/generic.h"` (voir `config.example.h`).
-2. Brancher le boîtier en USB : `cd firmware && pio run -t upload`.
-3. `python tools/provision.py COM3` : affiche le numéro et le code pour l'étiquette et
-   les ajoute à `tools/etiquettes/boitiers.csv` (ignoré par git, à garder en lieu sûr).
-4. Mettre la carte SIM et allumer le boîtier : il s'enregistre seul à son premier
-   contact 4G (fonction `ingest`), sans propriétaire.
+Double-clic sur **`tools/atelier.cmd`** (ou `python tools/atelier.py` avec le Python
+de PlatformIO) : l'atelier s'ouvre dans le navigateur (http://localhost:8790) et guide
+pas à pas.
+
+1. **Brancher** : carte SIM sans code PIN, antennes 4G et GPS, accu 18650, câble USB-C.
+   Le port du boîtier est détecté tout seul.
+2. **Installer le logiciel** : compile et installe la version `production` (aucune
+   identité dedans). Option « Boîtier recyclé : tout effacer » pour un boîtier repris
+   à un client (nouveau code d'appairage).
+3. **Vérifier** : le boîtier redémarre en *mode atelier* (il reste éveillé) et se teste
+   seul, résultat par résultat : accu, modem 4G, carte SIM, réseau et signal, internet
+   (APN), serveur (ce premier contact l'enregistre), GPS (60 s), bus CAN.
+   GPS et CAN sont « à vérifier » à l'intérieur sans jet-ski : c'est normal.
+4. **Étiquette** : numéro de série, code d'appairage et, si l'adresse de l'app est
+   renseignée, un QR code qui ouvre l'app avec le numéro et le code déjà remplis.
+   Impression au format 62 × 29 mm.
+
+Chaque boîtier est noté dans `tools/etiquettes/boitiers.csv` avec le résultat des
+vérifications (ignoré par git : à garder en lieu sûr). En ligne de commande,
+`python tools/provision.py COM3` lit seulement le numéro et le code.
 
 ## Chez le client : ajouter un module
 
