@@ -34,10 +34,10 @@ u1.update({"38": "V3V8", "39": "V3V8", "62": "V3V8", "63": "V3V8",
 add("U1", (LOC, "IC_SIM7600E-H"), "SIM7600E-H", "C5338795", 62, 30, 0, u1)
 
 # Decouplage VBAT (pres des broches 62/63 en haut et 38/39 en bas)
-add("C1", C1210, "100uF 6.3V", "C509278", 71.5, 10.5, 0, {"1": "V3V8", "2": "GND"})
+add("C1", C1210, "100uF 6.3V", "C49066", 71.5, 10.5, 0, {"1": "V3V8", "2": "GND"})
 add("C2", C0603, "100nF", "C14663", 68.0, 11.0, 90, {"1": "V3V8", "2": "GND"})
 add("C3", C0603, "33pF", "C1663", 66.0, 11.0, 90, {"1": "V3V8", "2": "GND"})
-add("C4", C1210, "100uF 6.3V", "C509278", 69.0, 48.5, 0, {"1": "V3V8", "2": "GND"})
+add("C4", C1210, "100uF 6.3V", "C49066", 69.0, 48.5, 0, {"1": "V3V8", "2": "GND"})
 add("C5", C0603, "100nF", "C14663", 65.0, 48.5, 90, {"1": "V3V8", "2": "GND"})
 add("C6", C0603, "33pF", "C1663", 63.0, 48.5, 90, {"1": "V3V8", "2": "GND"})
 add("C7", C0603, "1uF", "C15849", 43.0, 25.5, 90, {"1": "V1V8", "2": "GND"})
@@ -46,10 +46,10 @@ add("C7", C0603, "1uF", "C15849", 43.0, 25.5, 90, {"1": "V1V8", "2": "GND"})
 add("R1", R0603, "0R", "C21189", 81.5, 40.5, 0, {"1": "ANT_MAIN_M", "2": "ANT_MAIN"})
 add("C8", C0603, "NC", "", 80.0, 43.0, 90, {"1": "ANT_MAIN_M", "2": "GND"})
 add("C9", C0603, "NC", "", 83.0, 43.0, 90, {"1": "ANT_MAIN", "2": "GND"})
-add("J2", (KL + "Connector_Coaxial.pretty", "U.FL_Hirose_U.FL-R-SMT-1_Vertical"), "U.FL 4G", "C88374", 86.5, 40.5, 180, {"1": "ANT_MAIN", "2": "GND"})
+add("J2", (KL + "Connector_Coaxial.pretty", "U.FL_Hirose_U.FL-R-SMT-1_Vertical"), "U.FL", "C88374", 86.5, 40.5, 180, {"1": "ANT_MAIN", "2": "GND"})
 # Antenne GPS
 add("R2", R0603, "0R", "C21189", 53.5, 10.5, 90, {"1": "ANT_GNSS_M", "2": "ANT_GNSS"})
-add("J3", (KL + "Connector_Coaxial.pretty", "U.FL_Hirose_U.FL-R-SMT-1_Vertical"), "U.FL GPS", "C88374", 53.5, 5.0, 90, {"1": "ANT_GNSS", "2": "GND"})
+add("J3", (KL + "Connector_Coaxial.pretty", "U.FL_Hirose_U.FL-R-SMT-1_Vertical"), "U.FL", "C88374", 53.5, 5.0, 90, {"1": "ANT_GNSS", "2": "GND"})
 
 # Carte SIM (nano, GCT SIM8060) + resistances serie 22R + condo
 add("J6", (LOC, "GCT_SIM8060-6-0-14-00-A"), "Nano-SIM", "C2943124", 36.0, 40.5, 270,
@@ -123,7 +123,7 @@ add("D1", (KL + "Diode_SMD.pretty", "D_SMC"), "SS54C", "C16103", 18.5, 61.5, 0, 
 add("D2", (KL + "Diode_SMD.pretty", "D_SMB"), "SMBJ18A", "C168805", 10.0, 62.5, 90, {"1": "VIN_P", "2": "GND"})
 add("C19", C1206, "10uF 50V", "C13585", 23.3, 66.3, 0, {"1": "VIN_P", "2": "GND"})
 add("C20", C1206, "10uF 50V", "C13585", 27.8, 66.3, 0, {"1": "VIN_P", "2": "GND"})
-add("C21", C0603, "100nF 50V", "C14663", 22.0, 55.5, 90, {"1": "VIN_P", "2": "GND"})
+add("C21", C0603, "100nF", "C14663", 22.0, 55.5, 90, {"1": "VIN_P", "2": "GND"})
 add("U3", (KL + "Package_SO.pretty", "HSOP-8-1EP_3.9x4.9mm_P1.27mm_EP2.41x3.1mm_ThermalVias"), "TPS5430DDAR", "C9864", 27.5, 60.0, 0,
     {"1": "BOOT", "2": "", "3": "", "4": "VSENSE", "5": "", "6": "GND", "7": "VIN_P", "8": "SW", "9": "GND"})
 add("C22", C0603, "10nF", "C57112", 31.5, 56.0, 0, {"1": "BOOT", "2": "SW"})
@@ -159,7 +159,7 @@ add("R29", R0603, "10k", "C25804", 54.0, 52.5, 90, {"1": "V3V3", "2": "SD_DAT2"}
 add("C27", C0603, "10uF", "C19702", 62.0, 52.5, 90, {"1": "V3V3", "2": "GND"})
 
 # ---------------------------------------------------------------- LED et buzzer
-add("D6", LED0603, "LED verte (GPIO12)", "C72043", 28.5, 21.5, 90, {"1": "GND", "2": "LED_A"})
+add("D6", LED0603, "LED verte (GPIO12)", "C12624", 28.5, 21.5, 90, {"1": "GND", "2": "LED_A"})
 add("R25", R0603, "1k", "C21190", 28.5, 25.0, 90, {"1": "IO12", "2": "LED_A"})
 add("D7", LED0603, "LED rouge (3V3)", "C2286", 3.0, 31.5, 90, {"1": "GND", "2": "PWR_A"})
 add("R27", R0603, "2.2k", "C4190", 3.0, 35.0, 90, {"1": "V3V3", "2": "PWR_A"})

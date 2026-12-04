@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""
+Boîtier étanche NAUTIX v2, fait pour la carte NAUTIX v1.1 (90 × 83 mm, 4 trous M3).
+
+Génère :  python3 boitier_v2.py   ->  boitier_v2_fond.stl, boitier_v2_couvercle.stl, apercu_v2.png
+Dépendances : pip install manifold3d trimesh numpy matplotlib
+
+Repère intérieur (vue de dessus, mm) :
+  X 0..ZC        zone prise : embase M12 5 broches sur la paroi X=0, buzzer Ø12 sur la même paroi,
+                 câble USB-C coudé quand le couvercle est ouvert
+  X ZC..L        carte v1.1, vissée sur 4 plots (vis autotaraudeuses pour plastique, Ø2,9)
+  Z 0            dessous du fond
+Fabrication prévue : JLC3DP, nylon PA12 (MJF), inserts M3 thermo dans les 4 colonnes du couvercle.
+"""
+import json
+import os
+import numpy as np
+import trimesh
+from manifold3d import Manifold, CrossSection, JoinType, FillRule
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# ---------------------------------------------------------------- PARAMÈTRES
+# Carte v1.1 (repère KiCad) : x 0..90, y -7,8..75,2 ; trous M3
+PCB_X0, PCB_X1, PCB_Y0, PCB_Y1 = 0.0, 90.0, -7.8, 75.2
+PCB_HOLES = [(4.0, 71.6), (86.0, 71.6), (86.0, -3.9), (44.0, -3.9)]
+PCB_T = 1.6
+GAP = 0.75                               # jeu carte / paroi
+
+ZC = 24.0                                # zone prise + câble USB, à gauche de la carte
+L = ZC + (PCB_X1 - PCB_X0) + 2 * GAP     # 115,5 : longueur intérieure
+W = (PCB_Y1 - PCB_Y0) + 2 * GAP          # 84,5  : largeur intérieure
+H = 27.0                                 # hauteur intérieure (fond -> plan de joint)
+WALL, FLOOR, R_IN = 4.4, 2.4, 4.0                 # 4,4 : 1,2 mm de chaque côté de la gorge du joint
+
+STANDOFF = 5.0                           # dessous de carte à 5 mm du fond intérieur
+BOSS_D, PILOT_D, PILOT_L = 8.0, 2.5, 9.0 # plot Ø8, avant-trou Ø2,5 pour vis plastique 2,9 × 9,5
+
+# Joint : cordon silicone Ø1,5 dans une gorge au milieu de la paroi
+GROOVE_W, GROOVE_D = 2.0, 1.1
+
+# Couvercle : 4 vis M3 × 10 dans des inserts thermo M3 (trou Ø4,0 × 7 : inserts courants type Ruthex M3 × 5,7,
+# ou insert JLC3DP « TTH-M3*6.25 » qui demande le même trou)
+INSERT_D, INSERT_DEPTH = 4.0, 7.0
+COL_D = 10.0
+SCREW_D = 3.4
+COL_R = R_IN + WALL / 2 + GROOVE_W / 2 + 0.8 + COL_D / 2
+
+LID_T = 2.8
+LIP_T, LIP_H, LIP_GAP = 1.4, 3.0, 0.35
+
+# Embase M12 5 broches (codage A, NMEA 2000), montage avant, filetage PG9 ou M16×1,5, écrou intérieur ≤ 20 sur plats
+M12_HOLE = 16.3                          # passe le PG9 (15,2) comme le M16 (16,0)
+M12_Y = 16.0                             # en face du connecteur J1 de la carte
+M12_Z = FLOOR + 11.8                     # écrou (Ø circonscrit 23) entre le fond et la lèvre du couvercle
+M12_NUT = 23.0
+M12_FACE = 27.0                          # plan d'appui extérieur pour le joint torique
+
+BUZ_D, BUZ_Y, BUZ_Z, BUZ_MEMBRANE = 12.0, 64.0, FLOOR + 13.0, 1.3
+
+# GPS : patch céramique 25 × 25 collé sous le couvercle, au-dessus du modem (loin de J1)
+GPS_PATCH, GPS_CX, GPS_CY = 25.5, 76.0, 50.0
+
+BOTTOM_CHAMFER, LID_EDGE_CHAMFER = 1.6, 1.2
+PANEL_INSET, PANEL_H = 6.0, 1.0
+BRAND, BRAND_H = "NAUTIX", 12.0
+SIGN, SIGN_H = "by WinO", 4.8
+ENGRAVE_D = 0.6
+SEG = 64
+# ---------------------------------------------------------------------------
+
+
+def pcb_to_box(x, y):
+    """Repère KiCad de la carte (Y vers le bas, vue de dessus) -> repère intérieur du boîtier (Y vers le haut)."""
+    return ZC + GAP + (x - PCB_X0), GAP + (PCB_Y1 - y)
+
+
+def text_section(txt, cap_h, font="Poppins-Bold.ttf", fallback_weight="bold", style="normal"):
+    from matplotlib.textpath import TextPath
+    from matplotlib.font_manager import FontProperties
+    path = os.path.join("/usr/share/fonts/truetype/google-fonts", font)
+    fp = FontProperties(fname=path) if os.path.exists(path) else \
+        FontProperties(family="DejaVu Sans", weight=fallback_weight, style=style)
+    cap = TextPath((0, 0), "H", size=100, prop=fp).get_extents().height
+    tp = TextPath((0, 0), txt, size=100 * cap_h / cap, prop=fp)
+    polys = [p[:-1] for p in tp.to_polygons(closed_only=True) if len(p) > 3]
+    cs = CrossSection(polys, fillrule=FillRule.EvenOdd)
+    b = cs.bounds()
+    return cs.translate((-(b[0] + b[2]) / 2, -(b[1] + b[3]) / 2))
+
+
+def rrect(lx, ly, r):
+    r = max(r, 0.01)
+    return CrossSection.square((lx - 2 * r, ly - 2 * r), center=True).offset(r, JoinType.Round, circular_segments=SEG)
+
+
+def ring(off, z0, h):
+    return rrect(L + 2 * off, W + 2 * off, R_IN + off).extrude(h).translate((0, 0, z0))
+
+
+def at(x, y, z=0.0):
+    """Repère intérieur (coin 0,0) -> repère centré utilisé pour la géométrie."""
+    return (x - L / 2, y - W / 2, z)
+
+
+def cyl(h, d, center=False):
+    return Manifold.cylinder(h, d / 2, d / 2, SEG, center)
+
+
+def box(sx, sy, sz):
+    return Manifold.cube((sx, sy, sz))
+
+
+def column_points():
+    k = COL_R / np.sqrt(2)
+    cx, cy = L / 2 - R_IN, W / 2 - R_IN
+    return [(sx * (cx + k), sy * (cy + k)) for sx in (-1, 1) for sy in (-1, 1)]
+
+
+def outline(z0, h, grow=0.0):
+    shell = ring(WALL + grow, z0, h)
+    for (x, y) in column_points():
+        k = (R_IN + WALL / 2) / np.sqrt(2)
+        sx, sy = np.sign(x), np.sign(y)
+        shell += Manifold.batch_hull([
+            cyl(h, COL_D + 2 * grow).translate((x, y, z0)),
+            cyl(h, COL_D + 2 * grow).translate((sx * (L / 2 - R_IN + k), sy * (W / 2 - R_IN + k), z0)),
+        ])
+    return shell
+
+
+def make_base():
+    zt = FLOOR + H
+    c = BOTTOM_CHAMFER
+    body = Manifold.batch_hull([outline(0, 0.01, -c), outline(c, 0.01)]) + outline(c, zt - c)
+    body -= ring(0, FLOOR, zt)
+
+    # gorge du joint
+    groove = ring(WALL / 2 + GROOVE_W / 2, 0, GROOVE_D + 0.01) - ring(WALL / 2 - GROOVE_W / 2, 0, GROOVE_D + 0.01)
+    body -= groove.translate((0, 0, zt - GROOVE_D))
+    # inserts M3 du couvercle
+    for (x, y) in column_points():
+        body -= cyl(INSERT_DEPTH + 0.5, INSERT_D).translate((x, y, zt - INSERT_DEPTH))
+
+    # plots de la carte (fondus dans les parois quand ils sont au bord) + avant-trous borgnes
+    inner = ring(0, 0, zt)
+    for (hx, hy) in PCB_HOLES:
+        bx, by = pcb_to_box(hx, hy)
+        boss = cyl(STANDOFF + 0.01, BOSS_D).translate(at(bx, by, FLOOR - 0.01))
+        if min(by, W - by) < BOSS_D / 2 + 1.5:            # près d'une paroi : on le relie à la paroi
+            wy = 0 if by < W / 2 else W
+            boss += Manifold.batch_hull([boss, cyl(STANDOFF + 0.01, BOSS_D).translate(at(bx, wy, FLOOR - 0.01))])
+        body += boss ^ inner
+        body -= cyl(PILOT_L + 0.01, PILOT_D).translate(at(bx, by, FLOOR + STANDOFF - PILOT_L))
+
+    # embase M12 sur la paroi X=0 : plan d'appui extérieur + trou
+    x, y, z = at(0, M12_Y, M12_Z)
+    face = rrect(M12_FACE, M12_FACE, 4).extrude(0.8).rotate((0, -90, 0)).translate((x - WALL + 0.01, y, z))
+    body += face
+    body -= cyl(WALL + 4, M12_HOLE).rotate((0, 90, 0)).translate((x - WALL - 2, y, z))
+
+    # buzzer : logement sur la paroi X=0 + membrane amincie
+    x, y, z = at(0, BUZ_Y, BUZ_Z)
+    holder = (cyl(9, BUZ_D + 3.2) - cyl(10, BUZ_D + 0.4).translate((0, 0, -0.5))).rotate((0, 90, 0))
+    body += holder.translate((x, y, z))
+    body -= cyl(WALL - BUZ_MEMBRANE + 0.01, BUZ_D - 2).rotate((0, 90, 0)).translate((x - WALL - 0.01, y, z))
+
+    # deux lignes décoratives sur les grandes faces
+    for zg in (10.0, 15.0):
+        band = (ring(WALL + 5, 0, 1.2) - ring(WALL - 0.6, 0, 1.2)).translate((0, 0, zg - 0.6))
+        keep = box(L - 60, W + 40, 40).translate((-L / 2 + 40, -(W + 40) / 2, 0))
+        body -= band ^ keep
+    return body
+
+
+def make_lid():
+    e = LID_EDGE_CHAMFER
+    plate = Manifold.batch_hull([outline(0, LID_T - e), outline(LID_T - 0.01, 0.01, -e)])
+    for (x, y) in column_points():
+        plate -= cyl(LID_T + 2, SCREW_D).translate((x, y, -1))
+        plate -= cyl(2, 6.4).translate((x, y, LID_T - 1.2))
+    px, py = L - 2 * PANEL_INSET, W - 2 * PANEL_INSET
+    panel = Manifold.batch_hull([
+        rrect(px, py, 3).extrude(0.01).translate((0, 0, LID_T - 0.01)),
+        rrect(px - 2 * PANEL_H, py - 2 * PANEL_H, 2).extrude(0.01).translate((0, 0, LID_T + PANEL_H - 0.01)),
+    ])
+    lid = plate + panel
+    lid += ring(-LIP_GAP, -LIP_H, LIP_H) - ring(-LIP_GAP - LIP_T, -LIP_H - 0.1, LIP_H + 0.2)
+
+    # cadre de calage du patch GPS sous le couvercle
+    gx, gy, _ = at(*pcb_to_box(GPS_CX, GPS_CY))
+    frame = rrect(GPS_PATCH + 2.4, GPS_PATCH + 2.4, 1.5).extrude(1.5) - rrect(GPS_PATCH, GPS_PATCH, 0.8).extrude(2).translate((0, 0, -0.2))
+    lid += frame.translate((gx, gy, -1.5))
+
+    top = LID_T + PANEL_H
+    # flèche « ciel » au-dessus du GPS
+    arrow = CrossSection.hull_points([(0, 8), (-6, 0), (6, 0)]) + CrossSection.square((4, 8)).translate((-2, -8))
+    lid -= arrow.extrude(1.0).translate((gx, gy - 2, top - 0.6))
+    # marquage
+    brand = text_section(BRAND, BRAND_H)
+    sign = text_section(SIGN, SIGN_H, font="Poppins-BoldItalic.ttf", style="italic")
+    bb, sb = brand.bounds(), sign.bounds()
+    bh, sh, bw, sw = bb[3] - bb[1], sb[3] - sb[1], bb[2] - bb[0], sb[2] - sb[0]
+    cx, cy = -10.0, -4.0
+    y0 = (bh + 2.4 + sh) / 2
+    marks = brand.translate((cx, cy + y0 - bh / 2)) + sign.translate((cx + bw / 2 - sw / 2, cy + y0 - bh - 2.4 - sh / 2))
+    lid -= marks.extrude(ENGRAVE_D + 0.4).translate((0, 0, top - ENGRAVE_D))
+    return lid.rotate((180, 0, 0)).translate((0, 0, top))
+
+
+def board_solids():
+    """Carte + composants (boîtes englobantes) dans le repère centré, pour les contrôles."""
+    zb = FLOOR + STANDOFF
+    x0, y0 = pcb_to_box(PCB_X0, PCB_Y1)
+    lx, ly = PCB_X1 - PCB_X0, PCB_Y1 - PCB_Y0
+    pcb = rrect(lx, ly, 2.0).extrude(PCB_T).translate(at(x0 + lx / 2, y0 + ly / 2, zb))
+    for (hx, hy) in PCB_HOLES:
+        bx, by = pcb_to_box(hx, hy)
+        pcb -= cyl(5, 3.2).translate(at(bx, by, zb - 1))
+    parts = []
+    for ref, a, b, c, d, h in json.load(open(os.path.join(HERE, "composants.json"))):
+        ax, by = pcb_to_box(a, b)
+        bx, ay = pcb_to_box(c, d)
+        hh = h + (9.0 if ref == "J1" else 0.0)            # fiche JST-XH + départ des fils
+        parts.append((ref, box(bx - ax, by - ay, hh).translate(at(ax, ay, zb + PCB_T))))
+    return pcb, parts
+
+
+def check(base, lid_in_place):
+    zt = FLOOR + H
+    assert M12_Z - M12_NUT / 2 >= FLOOR, "écrou M12 dans le fond"
+    assert M12_Z + M12_NUT / 2 <= zt - LIP_H, "écrou M12 contre la lèvre du couvercle"
+    assert M12_Y - M12_FACE / 2 >= -WALL + 1 and M12_Y + M12_NUT / 2 < BUZ_Y - (BUZ_D + 3.2) / 2, "M12 mal placée"
+    assert M12_Y - M12_NUT / 2 >= R_IN, "écrou M12 dans l'arrondi d'angle"
+    pcb, parts = board_solids()
+    inter = (pcb ^ base).volume()
+    # la carte ne doit toucher le fond que sur les plots
+    assert inter < 0.5, f"carte dans le fond ({inter:.2f} mm3)"
+    for ref, p in parts:
+        assert (p ^ base).volume() < 0.01, f"{ref} touche le fond"
+        assert (p ^ lid_in_place).volume() < 0.01, f"{ref} touche le couvercle"
+    # écrou M12 + arrière de l'embase (cylindre Ø23 × 22) libres
+    x, y, z = at(0, M12_Y, M12_Z)
+    nut = cyl(22, M12_NUT).rotate((0, 90, 0)).translate((x + 0.01, y, z))
+    assert (nut ^ base).volume() < 1.0 and (nut ^ lid_in_place).volume() < 0.01, "pas la place pour l'arrière de l'embase"
+    assert all((nut ^ p).volume() < 0.01 for _, p in parts) and (nut ^ pcb).volume() < 0.01, "embase contre la carte"
+    # fiche USB-C coudée devant J4 : 12 mm de long, 9 × 7 de section
+    j4 = [r for r in json.load(open(os.path.join(HERE, "composants.json"))) if r[0] == "J4"][0]
+    ux, uy = pcb_to_box(j4[1], (j4[2] + j4[4]) / 2)
+    plug = box(12, 9, 7).translate(at(ux - 12.5, uy - 4.5, FLOOR + STANDOFF + PCB_T - 2))
+    assert (plug ^ base).volume() < 0.01 and (plug ^ nut).volume() < 0.01, "pas la place pour la fiche USB-C"
+    print("contrôles OK : carte, composants, embase M12, fiche USB-C")
+
+
+def export(man, path):
+    mesh = man.to_mesh()
+    tm = trimesh.Trimesh(vertices=np.asarray(mesh.vert_properties)[:, :3], faces=np.asarray(mesh.tri_verts), process=False)
+    tm.export(path)
+    ext = tm.bounds[1] - tm.bounds[0]
+    print(f"{os.path.basename(path)}: {ext[0]:.1f} x {ext[1]:.1f} x {ext[2]:.1f} mm, étanche={tm.is_watertight}, "
+          f"volume={tm.volume / 1000:.1f} cm3")
+    return tm
+
+
+if __name__ == "__main__":
+    base, lid = make_base(), make_lid()
+    top = LID_T + PANEL_H
+    lid_in_place = lid.rotate((180, 0, 0)).translate((0, 0, FLOOR + H + top))   # couvercle fermé
+    check(base, lid_in_place)
+    export(base, os.path.join(HERE, "boitier_v2_fond.stl"))
+    export(lid, os.path.join(HERE, "boitier_v2_couvercle.stl"))
