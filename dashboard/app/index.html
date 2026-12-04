@@ -200,6 +200,8 @@
   .switch.danger[aria-checked="true"] { background: var(--port); }
   .seg { display: inline-flex; background: #E3ECEA; border-radius: 11px; padding: 3px; }
   .seg button { border: 0; background: transparent; padding: 8px 14px; border-radius: 9px; font-weight: 600; color: var(--ink-2); cursor: pointer; min-height: 38px; transition: background .25s, color .25s; }
+  .seg.full { display: flex; }
+  .seg.full button { flex: 1; }
   .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 2px 8px rgba(14, 42, 59, .14); }
   .ctl .btn { min-height: 38px; padding: 0 12px; font-size: 14px; }
   .decode-cta { margin-top: 14px; width: 100%; justify-content: space-between; min-height: 56px; padding: 0 18px; }
@@ -1162,7 +1164,7 @@ function sleepCtl(d) {
   const cur = sleepOf(d);
   return `<div class="ctl" style="grid-template-columns:1fr">
         <div><b>À l’arrêt</b><small>${SLEEP_MODES[cur].txt}</small></div>
-        <div class="seg" role="group" aria-label="Mode à l’arrêt">
+        <div class="seg full" role="group" aria-label="Mode à l’arrêt">
           ${Object.entries(SLEEP_MODES).map(([k, m]) => `<button data-act="sleep" data-sleep="${k}" aria-pressed="${k === cur}">${m.label}</button>`).join('')}
         </div>
       </div>`;
