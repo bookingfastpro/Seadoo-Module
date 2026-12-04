@@ -467,7 +467,7 @@
     .leaflet-top.leaflet-left { top: 70px; }
   }
   /* Fermetures : dialogue et assistant repartent en douceur */
-  .scrim.closing { animation: fadeOut .22s ease forwards; }
+  .scrim.closing { animation: fadeOut .22s ease forwards; pointer-events: none; }
   .scrim.closing .dialog { animation: sink .22s var(--ease) forwards; }
   #decode.closing { animation: fadeOut .3s ease forwards; }
   @media (min-width: 821px) { #decode.closing .dx { animation: sink .3s var(--ease) forwards; } }
@@ -667,8 +667,8 @@ function ask({ title, text = '', input = null, ok = 'Valider', danger = false })
       resolve(v);
       const scrim = host.querySelector('.scrim');
       if (!scrim) return;
-      scrim.classList.add('closing');
-      setTimeout(() => { if (host.firstElementChild === scrim) host.innerHTML = ''; }, 240);
+      scrim.classList.add('closing');           // invisible pendant la sortie : ne bloque plus les clics
+      setTimeout(() => scrim.remove(), 240);
     };
     form.onsubmit = (e) => { e.preventDefault(); done(input ? (input.type === 'text' ? $('dlgIn').value.trim() : Number($('dlgIn').value)) : true); };
     $('dlgNo').onclick = () => done(null);
@@ -1126,8 +1126,8 @@ function formDialog(html, okLabel, submit) {
       resolve(v);
       const scrim = host.querySelector('.scrim');
       if (!scrim) return;
-      scrim.classList.add('closing');
-      setTimeout(() => { if (host.firstElementChild === scrim) host.innerHTML = ''; }, 240);
+      scrim.classList.add('closing');           // invisible pendant la sortie : ne bloque plus les clics
+      setTimeout(() => scrim.remove(), 240);
     };
     form.onsubmit = async (e) => {
       e.preventDefault();
