@@ -616,8 +616,20 @@ function wakeTxt(at) {
   const s = Math.max(0, (at - Date.now()) / 1000);
   return s < 60 ? 'moins d’une minute' : s < 600 ? `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, '0')} s` : `${Math.round(s / 60)} min`;
 }
+// Prochain contact du boitier : en veille Reactif, le contact leger (toutes les ~2 min) ;
+// sinon le prochain point complet.
+// Dernier contact, point complet ou contact leger.
+const lastContact = (d) => (Date.parse(d.last_ping) || 0) > (Date.parse(d.last_seen) || 0) ? d.last_ping : d.last_seen;
+function nextContactAt(d) {
+  const seen = Date.parse(d.last_seen) || 0, ping = Date.parse(d.last_ping) || 0;
+  if (sleepOf(d) === 'connected' && d.ping_interval_s) {
+    const from = Math.max(seen, ping);
+    return Math.min(from + d.ping_interval_s * 1000, seen + (d.parked_interval_s || 1800) * 1000);
+  }
+  return seen + (d.parked_interval_s || 1800) * 1000;
+}
 function liveWake(d) {
-  const at = Date.parse(d.last_seen) + (d.parked_interval_s || 1800) * 1000;
+  const at = nextContactAt(d);
   return `<span data-wake="${at}">${wakeTxt(at)}</span>`;
 }
 function tickLive() {
@@ -694,7 +706,11 @@ function onlineState(d) {
   const ageS = d.last_seen ? (Date.now() - new Date(d.last_seen)) / 1000 : Infinity;
   const parked = d.parked_interval_s || 1800;
   if (ageS < (sniff ? 180 : 120)) return { level: 'ok', label: 'En ligne', live: true };
-  if (!sniff && ageS < parked + 600) return { level: 'ok', label: 'En veille', live: false, wake: Math.max(1, Math.round((parked - ageS) / 60)) };
+  // Veille Reactif : les contacts legers prouvent que le boitier est la.
+  const pingAgeS = d.last_ping ? (Date.now() - new Date(d.last_ping)) / 1000 : Infinity;
+  if (!sniff && (ageS < parked + 600 || pingAgeS < (d.ping_interval_s || 120) * 2 + 60)) {
+    return { level: 'ok', label: 'En veille', live: false, wake: Math.max(1, Math.round((nextContactAt(d) - Date.now()) / 60000)) };
+  }
   return { level: 'bad', label: 'Hors ligne', live: false };
 }
 function tile(icon, title, level, value, detail) {
@@ -706,7 +722,7 @@ function healthTiles(d, t, lastFixTs) {
   const sniff = d.current_mode === 'sniffer';
   const box = tile('box', 'Boîtier', on.level, on.label,
     on.label === 'En ligne' ? `Mode ${sniff ? 'sniffer' : 'suivi'}${t.uptime_s != null && t.ts ? `, démarré il y a ${liveUptime(t)}` : ''}`
-    : on.label === 'En veille' ? `Prochain réveil dans ${liveWake(d)} environ` : `Dernier contact ${liveAgo(d.last_seen)}`);
+    : on.label === 'En veille' ? `Prochain réveil dans ${liveWake(d)} environ` : `Dernier contact ${liveAgo(lastContact(d))}`);
 
   // 4G : qualité AT+CSQ de 0 à 31 (99 = inconnu), dBm = -113 + 2 x valeur.
   const op = t.operator ? t.operator.replace(/^F-/, '').replace(/^(.+) \1$/, '$1') : '';
@@ -809,7 +825,7 @@ function renderPanel() {
         ${sniff ? '<span class="chip sniff">Sniffer</span>' : ''}
         ${owner ? '' : `<span class="chip">Partagé · ${ROLES[role].label}</span>`}
       </div>
-      <div class="muted small" style="margin-top:8px">Dernier contact ${liveAgo(d.last_seen)}</div>
+      <div class="muted small" style="margin-top:8px">Dernier contact ${liveAgo(lastContact(d))}</div>
     </section>
 
     ${consoleBlock(d, t)}
@@ -892,7 +908,7 @@ function renderList() {
     return `<button class="mod" data-id="${esc(d.id)}" aria-label="Ouvrir ${esc(d.name)}">
       <span>
         <span class="mod-name"><span class="led ${on.level}"></span>${esc(d.name)}</span>
-        <div class="mod-sub">${on.label}, dernier contact ${liveAgo(d.last_seen)}</div>
+        <div class="mod-sub">${on.label}, dernier contact ${liveAgo(lastContact(d))}</div>
         <div class="mod-tags">
           <span class="chip ${d.last_can_alive ? 'ok' : ''}"><span class="led"></span>Moteur ${d.last_can_alive ? 'allumé' : 'éteint'}</span>
           <span class="chip ${fuel != null && fuel < 15 ? 'alert' : ''}">${svg('fuel')}Carburant ${fuel == null ? '—' : fmt(fuel) + ' %'}</span>
@@ -1755,7 +1771,7 @@ const cmd = (act, title, state, cls = '', extra = '') =>
 
 // ---------- Mode a l'arret ----------
 const SLEEP_MODES = {
-  connected: { label: 'Réactif', txt: 'Démarrage du jet-ski visible en 5 s environ. 4G en veille connectée : usage quotidien, location.' },
+  connected: { label: 'Réactif', txt: 'Démarrage du jet-ski visible en 5 s environ, ordres du panel (mise à jour, blocage) reçus en 2 min. 4G en veille connectée : usage quotidien, location.' },
   watch: { label: 'Stockage', txt: 'Démarrage visible en 1 min environ. 4G éteinte, le boîtier écoute le jet-ski : stockage surveillé, l’accu dure plus longtemps.' },
   deep: { label: 'Hibernation', txt: 'Démarrage visible au réveil suivant (jusqu’à 30 min). Tout est éteint : hivernage, l’accu tient des mois.' },
 };
@@ -2291,7 +2307,7 @@ function refreshNow() {
 }
 
 // Fiche d'un module relue apres un contact (dernier contact, mode, position…).
-const DEV_COLS = 'id,owner_id,name,serial,watch_epoch,watch_pct,flags_active,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,collision_radius_m';
+const DEV_COLS = 'id,owner_id,name,serial,ping_interval_s,last_ping,watch_epoch,watch_pct,flags_active,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,collision_radius_m';
 async function reloadDevice(id) {
   const { data } = await db.from('devices').select(DEV_COLS).eq('id', id).maybeSingle();
   if (!data) return;
