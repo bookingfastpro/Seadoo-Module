@@ -140,10 +140,10 @@ Tableau de résultats à tenir :
 
 | Signal | Jet-ski | ID | Octets | Ordre | Échelle | Vérifié avec |
 |---|---|---|---|---|---|---|
-| rpm | GTX 2023 | | | | | compte-tours |
+| rpm | GTX 2023 | 0x102 | 0-1 | gros-boutiste | × 0,25 | compte-tours (ralenti 2000 lus, 2011 décodés) |
 | speed_kmh | GTX 2023 | | | | | GPS téléphone |
 | fuel_pct | GTX 2023 | | | | | jauge |
-| engine_hours | GTX 2023 | | | | | compteur |
+| engine_hours | GTX 2023 | 0x342 | 6-7 | gros-boutiste | ÷ 60 (minutes) | compteur (668 et 669 h) |
 | rpm | GTX 2026 | | | | | |
 | … | | | | | | |
 
