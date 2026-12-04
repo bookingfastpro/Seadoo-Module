@@ -729,6 +729,52 @@ static bool acquireFix(bool waitFix, float &lat, float &lon, float &speed, float
   return fix;
 }
 
+// Antenne 4G a laquelle le modem est relie (AT+CPSI?). Le serveur la traduit en
+// position approximative (base publique d'antennes) quand le GPS ne capte pas.
+// Le firmware du SIM7600 de ce boitier ne propose pas AT+CLBS (repond ERROR).
+//   +CPSI: LTE,Online,208-20,0xE999,154393101,118,EUTRAN-BAND3,...
+//   +CPSI: GSM,Online,208-20,0x1234,5678,...      (meme ordre pour WCDMA)
+static bool readServingCell(String &radio, int &mcc, int &mnc, long &lac, long &cid) {
+  modem.sendAT(GF("+CPSI?"));
+  if (modem.waitResponse(3000, GF("+CPSI: ")) != 1) return false;
+  String line = SerialAT.readStringUntil('\n');
+  modem.waitResponse();
+  line.trim();
+  String f[5];
+  int start = 0;
+  for (int i = 0; i < 5; i++) {
+    int comma = line.indexOf(',', start);
+    if (comma < 0) { if (i < 4) return false; comma = line.length(); }
+    f[i] = line.substring(start, comma);
+    start = comma + 1;
+  }
+  if (f[0] == "LTE") radio = "lte";
+  else if (f[0] == "WCDMA") radio = "wcdma";
+  else if (f[0] == "GSM") radio = "gsm";
+  else return false;                                  // NO SERVICE, etc.
+  int dash = f[2].indexOf('-');
+  if (dash < 0) return false;
+  mcc = f[2].substring(0, dash).toInt();
+  mnc = f[2].substring(dash + 1).toInt();
+  lac = strtol(f[3].c_str(), nullptr, 16);            // 0xE999
+  cid = f[4].toInt();
+  return mcc > 0 && cid > 0;
+}
+
+static void addCellLocation(JsonDocument &doc, bool gpsFix) {
+  if (gpsFix) return;
+  String radio;
+  int mcc = 0, mnc = 0;
+  long lac = 0, cid = 0;
+  if (!readServingCell(radio, mcc, mnc, lac, cid)) return;
+  JsonObject c = doc["cell"].to<JsonObject>();
+  c["radio"] = radio;
+  c["mcc"] = mcc;
+  c["mnc"] = mnc;
+  c["lac"] = lac;
+  c["cid"] = cid;
+}
+
 // Etat du boitier ajoute a chaque envoi (tableau de bord : 4G, GPS, bus CAN).
 static void addStatus(JsonDocument &doc) {
   doc["uptime_s"] = millis() / 1000;
@@ -761,6 +807,7 @@ static void buildReportBody(String &body, bool fix, float lat, float lon, float 
   doc["inhibit_active"] = inhibitActive;
   doc["rssi"] = modem.getSignalQuality();
   addStatus(doc);
+  addCellLocation(doc, fix);
   float vbat = readBatteryVolts();
   if (vbat >= 0) doc["batt_v"] = vbat;
   for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) {
@@ -889,6 +936,7 @@ static void snifferHeartbeat() {
   doc["can_alive"] = canAlive();
   doc["rssi"] = modem.getSignalQuality();
   addStatus(doc);
+  addCellLocation(doc, snifFix);
   String body, response;
   serializeJson(doc, body);
   int status = 0;

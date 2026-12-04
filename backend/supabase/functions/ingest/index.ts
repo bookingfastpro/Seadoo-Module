@@ -25,6 +25,41 @@ function distanceM(lat1: number, lon1: number, lat2: number, lon2: number): numb
 const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 
+type CellLoc = { key: string; lat: number; lon: number; acc: number; fresh: boolean };
+
+// Position approximative a partir de l'antenne 4G du boitier (quand le GPS ne
+// capte pas). Base publique BeaconDB, sans cle. Resultat reutilise tant que
+// l'antenne ne change pas : une seule requete externe par antenne.
+async function cellLocation(dev: Record<string, any>, cell: unknown): Promise<CellLoc | null> {
+  if (!cell || typeof cell !== "object") return null;
+  const c = cell as Record<string, unknown>;
+  const radio = typeof c.radio === "string" && ["lte", "wcdma", "gsm"].includes(c.radio) ? c.radio : null;
+  const mcc = num(c.mcc), mnc = num(c.mnc), lac = num(c.lac), cid = num(c.cid);
+  if (!radio || !mcc || mnc === null || lac === null || !cid) return null;
+  const key = `${radio}:${mcc}:${mnc}:${lac}:${cid}`;
+  if (dev.last_cell_key === key && dev.last_cell_lat !== null && dev.last_cell_lon !== null) {
+    return { key, lat: dev.last_cell_lat, lon: dev.last_cell_lon, acc: dev.last_cell_acc ?? 0, fresh: false };
+  }
+  try {
+    const r = await fetch("https://api.beacondb.net/v1/geolocate", {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": "seadoo-tracker/1.0" },
+      body: JSON.stringify({
+        considerIp: false,
+        cellTowers: [{ radioType: radio, mobileCountryCode: mcc, mobileNetworkCode: mnc, locationAreaCode: lac, cellId: cid }],
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const lat = num(j?.location?.lat), lon = num(j?.location?.lng);
+    if (lat === null || lon === null) return null;
+    return { key, lat, lon, acc: Math.round(num(j.accuracy) ?? 0), fresh: true };
+  } catch {
+    return null;   // base injoignable : on garde le point, sans position approximative
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
 
@@ -48,6 +83,7 @@ Deno.serve(async (req) => {
   const fix = p.fix === true && lat !== null && lon !== null;
   // Mode dans lequel le boitier tourne (absent sur les anciens firmwares = suivi).
   const mode = p.mode === "sniffer" ? "sniffer" : "tracker";
+  const cellLoc = fix ? null : await cellLocation(dev, p.cell);
 
   const { error } = await supabase.from("telemetry").insert({
     device_id: dev.id,
@@ -72,6 +108,9 @@ Deno.serve(async (req) => {
     can_errors: num(p.can_errors),
     can_missed: num(p.can_missed),
     uptime_s: num(p.uptime_s),
+    cell_lat: cellLoc?.lat ?? null,
+    cell_lon: cellLoc?.lon ?? null,
+    cell_acc: cellLoc?.acc ?? null,
   });
   if (error) return new Response(error.message, { status: 500 });
 
@@ -100,6 +139,13 @@ Deno.serve(async (req) => {
   };
   // Le sniffer ne rapporte pas l'etat du relais : on ne l'ecrase pas.
   if (typeof p.inhibit_active === "boolean") update.inhibit_active = p.inhibit_active;
+  if (cellLoc) {
+    update.last_cell_key = cellLoc.key;
+    update.last_cell_lat = cellLoc.lat;
+    update.last_cell_lon = cellLoc.lon;
+    update.last_cell_acc = cellLoc.acc;
+    update.last_cell_at = update.last_seen;
+  }
   if (fix) {
     update.last_lat = lat;
     update.last_lon = lon;
