@@ -434,7 +434,7 @@ if (!cfg) document.body.innerHTML = '<p style="padding:24px">Fichier <code>confi
 const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
 let map, mapCentered = false, markers = {}, approx = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
-let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, alertsCache = [];
+let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, alertsCache = [];
 let isAdmin = false, catalog = null;
 let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné
 
@@ -555,14 +555,16 @@ function healthTiles(d, t, lastFixTs) {
 
   // 4G : qualité AT+CSQ de 0 à 31 (99 = inconnu), dBm = -113 + 2 x valeur.
   const op = t.operator ? t.operator.replace(/^F-/, '').replace(/^(.+) \1$/, '$1') : '';
-  const q = t.rssi;
+  // Signal pas encore mesure a ce point : on reprend la derniere mesure du boitier.
+  const sig = t.rssi != null && t.rssi !== 99 ? t : lastSignal[d.id];
+  const q = sig ? sig.rssi : null;
   let net;
-  if (q == null || q === 99) net = tile('net', '4G', 'warn', 'Signal inconnu', esc(op));
+  if (q == null) net = tile('net', '4G', 'warn', 'Signal en cours de mesure', esc(op));
   else {
     const lvl = q >= 20 ? ['ok', 'Excellent'] : q >= 15 ? ['ok', 'Bon'] : q >= 10 ? ['warn', 'Moyen'] : ['bad', 'Faible'];
     const n = q >= 20 ? 4 : q >= 15 ? 3 : q >= 10 ? 2 : q > 0 ? 1 : 0;
     const bars = `<span class="bars" aria-hidden="true">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? 'on' : ''}" style="height:${4 + i * 3}px"></i>`).join('')}</span>`;
-    net = tile('net', '4G', lvl[0], `${lvl[1]} ${bars}`, `${-113 + 2 * q} dBm${op ? `, ${esc(op)}` : ''}`);
+    net = tile('net', '4G', lvl[0], `${lvl[1]} ${bars}`, `${-113 + 2 * q} dBm${op ? `, ${esc(op)}` : ''}${sig !== t ? `, mesuré ${liveAgo(sig.ts)}` : ''}`);
   }
 
   const sats = t.gps_sats != null ? `${t.gps_sats} satellite${t.gps_sats > 1 ? 's' : ''} sur ${t.gps_sats_view ?? '?'} visibles` : '';
@@ -875,17 +877,20 @@ async function refresh() {
   devices = data || [];
   if (selected && !devices.some((d) => d.id === selected)) { selected = null; view = 'list'; }
   await Promise.all(devices.map(async (d) => {
-    const [r, f, h, b] = await Promise.all([
+    const [r, f, h, b, sg] = await Promise.all([
       db.from('telemetry').select('*').eq('device_id', d.id).order('ts', { ascending: false }).limit(1),
       db.from('telemetry').select('ts').eq('device_id', d.id).eq('fix', true).order('ts', { ascending: false }).limit(1),
       // Heures moteur : le bus ne les donne que jet-ski reveille, on garde le dernier releve.
       db.from('telemetry').select('ts,engine_hours').eq('device_id', d.id).not('engine_hours', 'is', null).order('ts', { ascending: false }).limit(1),
       db.from('telemetry').select('ts,batt_v').eq('device_id', d.id).not('batt_v', 'is', null).order('ts', { ascending: false }).limit(1),
+      // Dernier signal 4G mesure (99 = pas encore mesure juste apres l'accroche au reseau).
+      db.from('telemetry').select('ts,rssi,operator').eq('device_id', d.id).not('rssi', 'is', null).neq('rssi', 99).order('ts', { ascending: false }).limit(1),
     ]);
     latest[d.id] = r.data?.[0];
     lastFix[d.id] = f.data?.[0]?.ts;
     lastHours[d.id] = h.data?.[0];
     lastBatt[d.id] = b.data?.[0];
+    lastSignal[d.id] = sg.data?.[0];
   }));
   const a = await db.from('alerts').select('ts,message').order('ts', { ascending: false }).limit(6);
   alertsCache = a.data || [];
@@ -1549,6 +1554,7 @@ function onTelemetry(row) {
   latest[id] = row;
   if (row.engine_hours != null) lastHours[id] = row;
   if (row.batt_v != null) lastBatt[id] = row;
+  if (row.rssi != null && row.rssi !== 99) lastSignal[id] = row;
   if (row.fix) {
     lastFix[id] = row.ts;
     if (track && trackFor === id && row.lat != null) track.addLatLng([row.lat, row.lon]);

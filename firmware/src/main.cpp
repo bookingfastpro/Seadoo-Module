@@ -1207,6 +1207,17 @@ static void addCellLocation(JsonDocument &doc, bool gpsFix) {
   c["cid"] = cid;
 }
 
+// Qualite du signal 4G (AT+CSQ, 0 a 31). Juste apres l'accroche au reseau, le modem
+// repond 99 (« pas encore mesure ») : on lui laisse jusqu'a 3 s pour mesurer.
+static int signalQuality() {
+  int q = modem.getSignalQuality();
+  for (int i = 0; i < 6 && q == 99; i++) {
+    delay(500);
+    q = modem.getSignalQuality();
+  }
+  return q;
+}
+
 // Etat du boitier ajoute a chaque envoi (tableau de bord : 4G, GPS, bus CAN).
 static void addStatus(JsonDocument &doc) {
   doc["uptime_s"] = millis() / 1000;
@@ -1252,7 +1263,8 @@ static void buildReportBody(String &body, bool fix, float lat, float lon, float 
   }
   doc["can_alive"] = canAlive();
   doc["inhibit_active"] = inhibitActive;
-  doc["rssi"] = modem.getSignalQuality();
+  int csq = signalQuality();
+  if (csq != 99) doc["rssi"] = csq;      // 99 = pas encore mesure : on n'envoie pas de faux signal
   doc["sig_ver"] = sigVer;
   addStatus(doc);
   addCellLocation(doc, fix);
@@ -1537,7 +1549,8 @@ static void snifferHeartbeat() {
     doc["lon"] = serialized(String((float)snifLon, 6));
   }
   doc["can_alive"] = canAlive();
-  doc["rssi"] = modem.getSignalQuality();
+  int csq = signalQuality();
+  if (csq != 99) doc["rssi"] = csq;      // 99 = pas encore mesure : on n'envoie pas de faux signal
   doc["sig_ver"] = sigVer;
   if (capStep.length()) {
     doc["capture"]["step"] = capStep;
