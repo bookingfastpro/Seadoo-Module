@@ -1033,6 +1033,11 @@ static void addStatus(JsonDocument &doc) {
   if (gpsSatsView >= 0) doc["gps_sats_view"] = gpsSatsView;
   String op = modem.getOperator();
   if (op.length()) doc["operator"] = op;
+  // Valeurs decodees du bus (regime, heures moteur...), en suivi comme en sniffer.
+  for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) {
+    float v;
+    if (sigs[i].id != 0 && signalFresh(i, v)) doc[sigs[i].name] = v;
+  }
 }
 
 // Construit le JSON d'un point (identique pour HTTPS et MQTT).
@@ -1056,10 +1061,6 @@ static void buildReportBody(String &body, bool fix, float lat, float lon, float 
   addCellLocation(doc, fix);
   float vbat = readBatteryVolts();
   if (vbat >= 0) doc["batt_v"] = vbat;
-  for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) {
-    float v;
-    if (sigs[i].id != 0 && signalFresh(i, v)) doc[sigs[i].name] = v;
-  }
   serializeJson(doc, body);
 }
 
