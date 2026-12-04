@@ -238,10 +238,9 @@
   .jk.live .jk-pulse.b { animation-delay: 1.2s; }
   @keyframes sonar { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(4.2); opacity: 0; } }
   .jk-name { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); white-space: nowrap; font: 700 14px/1 var(--display); letter-spacing: .02em; background: var(--ink); color: var(--foam); padding: 4px 8px 3px; border-radius: 6px; }
-  /* Fleche de direction : tourne autour du point, pointe vers la marche */
-  .jk-arrow { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transition: transform .6s var(--ease); }
-  .jk-arrow::before { content: ''; position: absolute; left: -9px; top: -31px; border-left: 9px solid transparent; border-right: 9px solid transparent; border-bottom: 14px solid var(--ink); filter: drop-shadow(0 2px 3px rgba(14, 42, 59, .3)); }
-  .jk.sel .jk-arrow::before { top: -34px; }
+  /* Fleche de direction dans le point orange : pointe vers la marche */
+  .jk-dot { display: grid; place-items: center; }
+  .jk-dot svg { width: 70%; height: 70%; fill: var(--ink); }
   .jk.approx .jk-dot { background: #fff; border-style: dashed; border-color: var(--amber); }
   /* Fond OpenStreetMap adouci pour laisser ressortir le jet-ski et le trajet */
   .sea-tiles { filter: saturate(.55) contrast(.92) brightness(1.04); }
@@ -821,7 +820,7 @@ function markerIcon(d, cls) {
   // Fleche seulement moteur allume : a l'arret, l'ancien cap serait trompeur.
   const h = d.last_can_alive ? heading[d.id] : null;
   return L.divIcon({ className: `jk ${cls}`, iconSize: [0, 0],
-    html: `<span class="jk-pulse"></span><span class="jk-pulse b"></span>${h != null ? `<span class="jk-arrow" style="transform:rotate(${Math.round(h)}deg)"></span>` : ''}<span class="jk-dot"></span><span class="jk-name">${esc(d.name)}</span>` });
+    html: `<span class="jk-pulse"></span><span class="jk-pulse b"></span><span class="jk-dot">${h != null ? `<svg viewBox="0 0 24 24" style="transform:rotate(${Math.round(h)}deg)" aria-hidden="true"><path d="M12 2 20 21 12 16.5 4 21z"/></svg>` : ''}</span><span class="jk-name">${esc(d.name)}</span>` });
 }
 function drawCollCircle(id, ll) {
   const r = collRadius[id];
