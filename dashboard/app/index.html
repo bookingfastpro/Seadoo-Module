@@ -81,11 +81,30 @@
   .topbar > * { pointer-events: auto; }
   .brand { font-family: var(--display); font-weight: 800; font-size: 26px; letter-spacing: .02em; background: var(--surface); padding: 4px 14px 2px; border-radius: 12px; box-shadow: var(--shadow); }
   .brand span { color: var(--buoy-deep); }
-  .fleet { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; background: var(--surface); border-radius: 12px; padding: 4px; box-shadow: var(--shadow); }
-  .fleet button { border: 0; background: transparent; border-radius: 9px; padding: 6px 12px; font-weight: 600; cursor: pointer; white-space: nowrap; display: flex; align-items: center; gap: 7px; color: var(--ink-2); }
-  .fleet button[aria-pressed="true"] { background: var(--ink); color: var(--foam); }
-  .fleet .led { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
-  .fleet .led.ok { background: var(--starboard); } .fleet .led.warn { background: var(--amber); } .fleet .led.bad { background: var(--port); }
+  /* Liste des modules */
+  .fleet-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+  .fleet-head h1 { font-family: var(--display); font-weight: 800; font-size: 40px; line-height: .95; margin: 0; }
+  .mods { display: grid; gap: 10px; margin-top: 18px; }
+  .mod { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+         background: #fff; border: 1.5px solid #E2EBE8; border-radius: 18px; padding: 14px 14px 14px 16px; transition: border-color .2s, transform .15s var(--ease), box-shadow .2s; }
+  .mod:hover { border-color: #B9CDCA; box-shadow: 0 10px 26px -18px rgba(14, 42, 59, .45); }
+  .mod:active { transform: scale(.985); }
+  .mod-name { display: flex; align-items: center; gap: 9px; font: 800 26px/1 var(--display); letter-spacing: .01em; }
+  .mod-name .led { width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3); flex: none; }
+  .mod-name .led.ok { background: var(--starboard); } .mod-name .led.warn { background: var(--amber); } .mod-name .led.bad { background: var(--port); }
+  .mod-sub { color: var(--ink-2); font-size: 13.5px; margin-top: 6px; }
+  .mod-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .mod-tags .chip { font-size: 12px; padding: 3px 9px; }
+  .mod-side { display: grid; justify-items: end; gap: 2px; color: var(--ink-3); }
+  .mod-side .big { font-size: 42px; color: var(--ink); }
+  .mod-side svg { width: 22px; height: 22px; }
+  .back { margin: -6px 0 10px -10px; }
+  .craft-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .craft-id { color: var(--ink-3); font-size: 13px; margin-top: 6px; }
+  .rename { flex: none; width: 40px; height: 40px; border-radius: 12px; border: 1.5px solid var(--rule); background: transparent; color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
+  .rename:hover { color: var(--ink); border-color: var(--ink-2); }
+  .rename svg { width: 18px; height: 18px; }
+  .empty { margin-top: 18px; padding: 20px; border-radius: 18px; background: #F1F5F4; border: 1.5px dashed var(--rule); color: var(--ink-2); }
   .topbar .spacer { flex: 1; }
   .topbar .icon-btn { background: var(--surface); border: 0; box-shadow: var(--shadow); color: var(--ink); }
 
@@ -252,9 +271,6 @@
   @media (max-width: 820px) {
     .topbar { left: 10px; right: 10px; }
     .brand { font-size: 22px; padding: 4px 11px 2px; }
-    .topbar:has(.fleet:not([hidden])) .brand { display: none; }   /* place au sélecteur de jet-skis */
-    .fleet { flex: 1; min-width: 0; }
-    .topbar .spacer { display: none; }
     #panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 88dvh; border-radius: 26px 26px 0 0; transform: translateY(calc(100% - 232px)); }
     #panel.open { transform: translateY(0); }
     .grip { display: grid; place-items: center; height: 26px; flex: none; cursor: grab; border: 0; background: transparent; width: 100%; touch-action: none; }
@@ -309,7 +325,6 @@
   <div id="map" role="application" aria-label="Carte des jet-skis"></div>
   <div class="topbar">
     <div class="brand">Nauti<span>X</span></div>
-    <nav class="fleet" id="fleet" aria-label="Choisir un jet-ski"></nav>
     <div class="spacer"></div>
     <button class="btn icon-btn" id="logout" title="Se déconnecter" aria-label="Se déconnecter">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg>
@@ -338,6 +353,7 @@ const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
 let map, mapCentered = false, markers = {}, approx = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
 let latest = {}, lastFix = {}, alertsCache = [];
+let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné
 
 // ---------- Petites aides ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -364,6 +380,9 @@ const ICON = {
   fuel: '<path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M3 21h13M15 9h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3"/><path d="M7 7h5v4H7z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   batt: '<rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  next: '<path d="M9 5l7 7-7 7"/>',
   wave: '<path d="M2 15c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/><path d="M2 19c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/><path d="M7 11l3-6 4 4 3-2"/>',
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
@@ -374,15 +393,19 @@ function ask({ title, text = '', input = null, ok = 'Valider', danger = false })
     const host = $('dialogHost');
     host.innerHTML = `<div class="scrim"><form class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlgT">
       <h3 id="dlgT">${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}
-      ${input ? `<label class="field">${esc(input.label)}<input class="input" id="dlgIn" type="number" inputmode="decimal" value="${esc(input.value ?? '')}" min="${input.min ?? ''}" max="${input.max ?? ''}" required></label>` : ''}
+      ${input ? (input.type === 'text'
+        ? `<label class="field">${esc(input.label)}<input class="input" id="dlgIn" type="text" value="${esc(input.value ?? '')}" maxlength="${input.maxlength ?? 60}" autocomplete="off" required></label>`
+        : `<label class="field">${esc(input.label)}<input class="input" id="dlgIn" type="number" inputmode="decimal" value="${esc(input.value ?? '')}" min="${input.min ?? ''}" max="${input.max ?? ''}" required></label>`) : ''}
       <div class="actions"><button type="button" class="btn line" id="dlgNo">Annuler</button><button class="btn ${danger ? 'danger' : 'buoy'}">${esc(ok)}</button></div></form></div>`;
     const form = host.querySelector('form');
     const done = (v) => { host.innerHTML = ''; resolve(v); };
-    form.onsubmit = (e) => { e.preventDefault(); done(input ? Number($('dlgIn').value) : true); };
+    form.onsubmit = (e) => { e.preventDefault(); done(input ? (input.type === 'text' ? $('dlgIn').value.trim() : Number($('dlgIn').value)) : true); };
     $('dlgNo').onclick = () => done(null);
     host.querySelector('.scrim').onclick = (e) => { if (e.target.classList.contains('scrim')) done(null); };
     form.onkeydown = (e) => { if (e.key === 'Escape') done(null); };
-    (input ? $('dlgIn') : form.querySelector('.btn:last-child')).focus();
+    const first = input ? $('dlgIn') : form.querySelector('.btn:last-child');
+    first.focus();
+    if (input && input.type === 'text') first.select();
   });
 }
 let toastTimer;
@@ -471,7 +494,7 @@ function consoleBlock(d, t) {
 // ---------- Panneau du jet-ski sélectionné ----------
 function renderPanel() {
   const d = devices.find((x) => x.id === selected);
-  if (!d) { $('panelBody').innerHTML = devices.length ? '' : '<p class="muted">Aucun boîtier enregistré pour l’instant.</p>'; return; }
+  if (view === 'list' || !d) return renderList();
   const t = latest[d.id] || {};
   const on = onlineState(d);
   const sniff = d.current_mode === 'sniffer';
@@ -481,8 +504,10 @@ function renderPanel() {
   const keepScroll = $('panelBody').scrollTop;
 
   $('panelBody').innerHTML = `
+    <button class="btn quiet back" data-act="back">${svg('back')}Tous les modules</button>
     <section class="craft">
-      <h1>${esc(d.name)}</h1>
+      <div class="craft-title"><h1>${esc(d.name)}</h1><button class="rename" data-act="rename" title="Renommer" aria-label="Renommer ${esc(d.name)}">${svg('edit')}</button></div>
+      <div class="craft-id">Module ${esc(d.id)}</div>
       <div class="craft-meta">
         <span class="chip ${on.level}"><span class="led"></span>${on.label}</span>
         <span class="chip ${d.last_can_alive ? 'ok' : ''}"><span class="led"></span>Moteur ${d.last_can_alive ? 'allumé' : 'éteint'}</span>
@@ -552,19 +577,69 @@ function renderPanel() {
 }
 const tachPrev = {};
 
-function renderFleet() {
-  $('fleet').hidden = devices.length < 2;
-  $('fleet').innerHTML = devices.map((d) => `<button aria-pressed="${d.id === selected}" data-id="${esc(d.id)}"><span class="led ${onlineState(d).level}"></span>${esc(d.name)}</button>`).join('');
-  for (const b of $('fleet').querySelectorAll('button')) b.onclick = () => selectDevice(b.dataset.id);
+// ---------- Liste des modules ----------
+function renderList() {
+  const keepScroll = view === 'list' ? $('panelBody').scrollTop : 0;
+  const items = devices.map((d) => {
+    const t = latest[d.id] || {};
+    const on = onlineState(d);
+    const sniff = d.current_mode === 'sniffer';
+    const speed = t.speed_kmh ?? t.gps_speed_kmh;
+    const moving = d.last_can_alive && speed != null;
+    const pos = t.fix ? 'Position GPS' : d.last_cell_lat != null ? 'Position approchée' : 'Pas de position';
+    return `<button class="mod" data-id="${esc(d.id)}" aria-label="Ouvrir ${esc(d.name)}">
+      <span>
+        <span class="mod-name"><span class="led ${on.level}"></span>${esc(d.name)}</span>
+        <div class="mod-sub">${on.label}, dernier contact ${ago(d.last_seen)}</div>
+        <div class="mod-tags">
+          <span class="chip ${d.last_can_alive ? 'ok' : ''}"><span class="led"></span>Moteur ${d.last_can_alive ? 'allumé' : 'éteint'}</span>
+          <span class="chip ${t.fix ? 'ok' : 'warn'}"><span class="led"></span>${pos}</span>
+          ${sniff ? '<span class="chip sniff">Sniffer</span>' : ''}
+          ${d.outside_geofence ? '<span class="chip alert">Hors zone</span>' : ''}
+        </div>
+      </span>
+      <span class="mod-side">${moving ? `<span class="big num">${fmt(speed)}</span><span class="unit">km/h</span>` : svg('next')}</span>
+    </button>`;
+  }).join('');
+  $('panelBody').innerHTML = `
+    <div class="fleet-head"><h1>Mes modules</h1><span class="muted small">${devices.length} module${devices.length > 1 ? 's' : ''}</span></div>
+    ${devices.length ? `<div class="mods">${items}</div>` : '<div class="empty">Aucun module enregistré pour l’instant. Un module apparaît ici dès qu’il est ajouté à ton compte.</div>'}
+    <h2 class="sec">Alertes</h2>
+    ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${ago(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
+    ${installBlock()}`;
+  $('panelBody').scrollTop = keepScroll;
+  for (const b of $('panelBody').querySelectorAll('.mod')) b.onclick = () => selectDevice(b.dataset.id);
+  const ib = $('installBtn');
+  if (ib) ib.onclick = installApp;
 }
 
 function selectDevice(id) {
   selected = id;
+  view = 'detail';
   mapCentered = false;
-  renderFleet();
+  $('panelBody').scrollTop = 0;
   renderPanel();
   drawMarkers();
   drawSelected();
+}
+
+function showList() {
+  view = 'list';
+  selected = null;
+  mapCentered = false;
+  $('panelBody').scrollTop = 0;
+  renderPanel();
+  drawMarkers();
+  drawSelected();
+}
+
+// Vue liste : la carte cadre toute la flotte (GPS ou position approchée).
+function fitFleet() {
+  const pts = devices.map((d) => d.last_lat != null ? [d.last_lat, d.last_lon] : d.last_cell_lat != null ? [d.last_cell_lat, d.last_cell_lon] : null).filter(Boolean);
+  if (!pts.length || mapCentered) return;
+  const b = pts.length === 1 ? L.latLng(pts[0]).toBounds(4000) : L.latLngBounds(pts).pad(0.25);
+  map.fitBounds(b, { maxZoom: 14, ...fitPad() });
+  mapCentered = true;
 }
 
 // ---------- Carte ----------
@@ -581,7 +656,7 @@ function drawCollCircle(id, ll) {
 function drawMarkers() {
   for (const d of devices) {
     const t = latest[d.id] || {};
-    const cls = `${onlineState(d).live ? 'live' : ''} ${d.id === selected ? 'sel' : ''}`;
+    const cls = `${onlineState(d).live ? 'live' : ''} ${view === 'detail' && d.id === selected ? 'sel' : ''}`;
     collRadius[d.id] = d.collision_radius_m;
     if (d.last_lat != null) {
       const ll = [d.last_lat, d.last_lon];
@@ -609,7 +684,7 @@ function drawApprox(d, t, cls) {
   }
   approx[d.id][0].setLatLng(ll).setRadius(r).bindTooltip(tip);
   approx[d.id][1].setLatLng(ll).setIcon(markerIcon(d, `approx ${cls}`)).bindTooltip(tip);
-  if (d.id === selected && d.last_lat == null && !mapCentered) {
+  if (view === 'detail' && d.id === selected && d.last_lat == null && !mapCentered) {
     map.fitBounds(approx[d.id][0].getBounds(), { maxZoom: 13, ...fitPad() });
     mapCentered = true;
   }
@@ -622,7 +697,7 @@ async function drawSelected() {
   if (track) track.remove();
   if (zone) zone.remove();
   track = zone = null;
-  if (!d) return;
+  if (view === 'list' || !d) return fitFleet();
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   const r = await db.from('telemetry').select('lat,lon').eq('device_id', d.id).eq('fix', true)
     .gte('ts', since).order('ts', { ascending: true }).limit(5000);
@@ -642,7 +717,7 @@ async function refresh() {
     .order('name');
   if (error) { $('panelBody').innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
   devices = data || [];
-  if (!selected || !devices.some((d) => d.id === selected)) selected = devices[0]?.id ?? null;
+  if (selected && !devices.some((d) => d.id === selected)) { selected = null; view = 'list'; }
   await Promise.all(devices.map(async (d) => {
     const [r, f] = await Promise.all([
       db.from('telemetry').select('*').eq('device_id', d.id).order('ts', { ascending: false }).limit(1),
@@ -653,7 +728,6 @@ async function refresh() {
   }));
   const a = await db.from('alerts').select('ts,message').order('ts', { ascending: false }).limit(6);
   alertsCache = a.data || [];
-  renderFleet();
   renderPanel();
   drawMarkers();
   await drawSelected();
@@ -662,6 +736,14 @@ async function refresh() {
 // ---------- Commandes ----------
 async function onAction(d, act, ds) {
   if (act === 'decode') return openDecode(d);
+  if (act === 'back') return showList();
+  if (act === 'rename') {
+    const name = await ask({ title: 'Renommer le module', text: 'Ce nom s’affiche dans la liste, sur la carte et dans les alertes.', input: { type: 'text', label: 'Nom', value: d.name, maxlength: 40 }, ok: 'Enregistrer' });
+    if (!name || name === d.name) return;
+    const { error } = await db.from('devices').update({ name }).eq('id', d.id);
+    toast(error ? error.message : `Module renommé en « ${name} »`);
+    return refresh();
+  }
   let msg = '';
   if (act === 'mode') {
     const next = ds.mode;
