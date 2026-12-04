@@ -37,6 +37,7 @@
     --r-panel: 22px; --r-tile: 14px; --r-ctl: 10px;
     --shadow: 0 18px 50px -18px rgba(14, 42, 59, .35);
     --ease: cubic-bezier(.2, .8, .2, 1);
+    --sheet: cubic-bezier(.32, .72, 0, 1);   /* amorti des feuilles iOS */
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -109,7 +110,13 @@
   .topbar .icon-btn { background: var(--surface); border: 0; box-shadow: var(--shadow); color: var(--ink); }
 
   #panel { position: absolute; z-index: 1000; top: 76px; left: 12px; bottom: 12px; width: 410px; background: var(--surface); border-radius: var(--r-panel);
-           box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; transition: transform .45s var(--ease); }
+           box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; transition: transform .55s var(--sheet); will-change: transform; }
+  #panel.dragging { transition: none; }
+  /* Changement de vue (liste <-> module) */
+  .view-fwd { animation: viewFwd .42s var(--sheet) both; }
+  .view-back { animation: viewBack .42s var(--sheet) both; }
+  @keyframes viewFwd { from { opacity: 0; transform: translateX(32px); } }
+  @keyframes viewBack { from { opacity: 0; transform: translateX(-32px); } }
   .grip { display: none; }
   .panel-scroll { overflow-y: auto; padding: 22px 22px 28px; overscroll-behavior: contain; }
 
@@ -275,7 +282,12 @@
     #panel.open { transform: translateY(0); }
     .grip { display: grid; place-items: center; height: 26px; flex: none; cursor: grab; border: 0; background: transparent; width: 100%; touch-action: none; }
     .grip i { width: 44px; height: 5px; border-radius: 99px; background: #C4D2CF; }
-    .panel-scroll { padding: 4px 18px calc(28px + env(safe-area-inset-bottom)); }
+    .panel-scroll { padding: 4px 18px calc(28px + env(safe-area-inset-bottom)); -webkit-overflow-scrolling: touch; }
+    #panel:not(.open) .panel-scroll { overflow: hidden; }   /* replié : un glissé ouvre la feuille au lieu de défiler */
+    .grip { height: 30px; }
+    /* Assistant : feuille qui monte du bas */
+    .dx { animation: sheetUp .5s var(--sheet) both; }
+    #decode.closing .dx { animation: sheetDown .32s var(--sheet) both; }
     .craft h1 { font-size: 34px; }
     .speed .big { font-size: 70px; }
     .dx { margin: 0; min-height: 100%; border-radius: 0; }
@@ -288,8 +300,25 @@
     .leaflet-bottom.leaflet-right { bottom: 232px; }
     .leaflet-top.leaflet-left { top: 70px; }
   }
+  /* Fermetures : dialogue et assistant repartent en douceur */
+  .scrim.closing { animation: fadeOut .22s ease forwards; }
+  .scrim.closing .dialog { animation: sink .22s var(--ease) forwards; }
+  #decode.closing { animation: fadeOut .3s ease forwards; }
+  @media (min-width: 821px) { #decode.closing .dx { animation: sink .3s var(--ease) forwards; } }
+  @keyframes fadeOut { to { opacity: 0; } }
+  @keyframes sink { to { opacity: 0; transform: translateY(14px) scale(.98); } }
+  @keyframes sheetUp { from { transform: translateY(100%); } }
+  @keyframes sheetDown { to { transform: translateY(100%); } }
+
+  /* « Réduire les animations » (iPhone : Accessibilité) : pas de mouvement, mais des fondus courts */
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .jk.live .jk-pulse, .step.rec .ring b::after { animation: none !important; }
+    #panel { transition: transform .25s ease; }
+    .view-fwd, .view-back { animation: fadeIn .25s ease both; }
+    .dx, .dialog { animation: fadeIn .2s ease both !important; }
+    #decode.closing .dx, .scrim.closing .dialog { animation: fadeOut .18s ease forwards !important; }
+    .tach .fill, .fuel-bar i { transition: none; }
+    @keyframes fadeIn { from { opacity: 0; } }
   }
 </style>
 </head>
@@ -398,7 +427,16 @@ function ask({ title, text = '', input = null, ok = 'Valider', danger = false })
         : `<label class="field">${esc(input.label)}<input class="input" id="dlgIn" type="number" inputmode="decimal" value="${esc(input.value ?? '')}" min="${input.min ?? ''}" max="${input.max ?? ''}" required></label>`) : ''}
       <div class="actions"><button type="button" class="btn line" id="dlgNo">Annuler</button><button class="btn ${danger ? 'danger' : 'buoy'}">${esc(ok)}</button></div></form></div>`;
     const form = host.querySelector('form');
-    const done = (v) => { host.innerHTML = ''; resolve(v); };
+    let closed = false;
+    const done = (v) => {
+      if (closed) return;
+      closed = true;
+      resolve(v);
+      const scrim = host.querySelector('.scrim');
+      if (!scrim) return;
+      scrim.classList.add('closing');
+      setTimeout(() => { if (host.firstElementChild === scrim) host.innerHTML = ''; }, 240);
+    };
     form.onsubmit = (e) => { e.preventDefault(); done(input ? (input.type === 'text' ? $('dlgIn').value.trim() : Number($('dlgIn').value)) : true); };
     $('dlgNo').onclick = () => done(null);
     host.querySelector('.scrim').onclick = (e) => { if (e.target.classList.contains('scrim')) done(null); };
@@ -613,12 +651,21 @@ function renderList() {
   if (ib) ib.onclick = installApp;
 }
 
+// Rejoue l'animation d'entrée de la vue (seulement lors d'une navigation, pas aux rafraîchissements).
+function animateView(dir) {
+  const b = $('panelBody');
+  b.classList.remove('view-fwd', 'view-back');
+  void b.offsetWidth;
+  b.classList.add(dir === 'back' ? 'view-back' : 'view-fwd');
+}
+
 function selectDevice(id) {
   selected = id;
   view = 'detail';
   mapCentered = false;
   $('panelBody').scrollTop = 0;
   renderPanel();
+  animateView('fwd');
   drawMarkers();
   drawSelected();
 }
@@ -629,6 +676,7 @@ function showList() {
   mapCentered = false;
   $('panelBody').scrollTop = 0;
   renderPanel();
+  animateView('back');
   drawMarkers();
   drawSelected();
 }
@@ -790,18 +838,61 @@ async function onAction(d, act, ds) {
 }
 
 // ---------- Panneau mobile : tirer vers le haut / le bas ----------
+// Mobile : la feuille suit le doigt, puis se pose ouverte ou repliée selon la position
+// et la vitesse du geste (comme les feuilles d'iOS). Un toucher sur la poignée bascule.
+const PEEK = 232;   // hauteur visible quand la feuille est repliée (doit suivre le CSS)
 function initSheet() {
-  const panel = $('panel'), grip = $('grip');
-  let y0 = null, moved = false;
-  grip.onclick = () => { if (!moved) panel.classList.toggle('open'); moved = false; };
-  grip.addEventListener('touchstart', (e) => { y0 = e.touches[0].clientY; moved = false; }, { passive: true });
-  grip.addEventListener('touchmove', (e) => { if (y0 !== null && Math.abs(e.touches[0].clientY - y0) > 12) moved = true; }, { passive: true });
-  grip.addEventListener('touchend', (e) => {
-    if (y0 === null) return;
-    const dy = e.changedTouches[0].clientY - y0;
-    if (dy < -30) panel.classList.add('open'); else if (dy > 30) panel.classList.remove('open');
-    y0 = null;
-  });
+  const panel = $('panel'), grip = $('grip'), body = $('panelBody');
+  const mobile = () => window.innerWidth <= 820;
+  const closedY = () => panel.offsetHeight - PEEK;
+  let g = null;   // geste en cours
+
+  const start = (y, fromGrip) => {
+    if (!mobile()) return;
+    g = { y0: y, last: y, t: performance.now(), v: 0, base: panel.classList.contains('open') ? 0 : closedY(), fromGrip, active: false };
+  };
+  const move = (y, e) => {
+    if (!g) return;
+    const dy = y - g.y0;
+    if (!g.active) {
+      if (Math.abs(dy) < 6) return;
+      // Feuille ouverte : on ne la tire vers le bas que si le contenu est en haut.
+      if (!g.fromGrip && panel.classList.contains('open') && (dy < 0 || body.scrollTop > 0)) { g = null; return; }
+      g.active = true;
+      panel.classList.add('dragging');
+    }
+    if (e.cancelable) e.preventDefault();
+    const max = closedY();
+    let ty = g.base + dy;
+    if (ty < 0) ty = -Math.pow(-ty, 0.7);                 // résistance au-delà du haut
+    if (ty > max) ty = max + Math.pow(ty - max, 0.7);     // et au-delà du bas
+    panel.style.transform = `translateY(${ty}px)`;
+    const now = performance.now();
+    g.v = (y - g.last) / Math.max(1, now - g.t);          // px / ms, > 0 vers le bas
+    g.last = y; g.t = now; g.ty = ty;
+  };
+  const end = () => {
+    if (!g) return;
+    const was = g; g = null;
+    if (!was.active) return;
+    panel.classList.remove('dragging');
+    panel.style.transform = '';
+    const open = was.v < -0.35 ? true : was.v > 0.35 ? false : was.ty < closedY() / 2;
+    panel.classList.toggle('open', open);
+    was.dragged = true;
+    grip.dataset.justDragged = '1';
+    setTimeout(() => { delete grip.dataset.justDragged; }, 350);
+  };
+
+  for (const [el, fromGrip] of [[grip, true], [body, false]]) {
+    el.addEventListener('touchstart', (e) => start(e.touches[0].clientY, fromGrip), { passive: true });
+    el.addEventListener('touchmove', (e) => move(e.touches[0].clientY, e), { passive: false });
+    el.addEventListener('touchend', end);
+    el.addEventListener('touchcancel', end);
+  }
+  grip.onclick = () => { if (!grip.dataset.justDragged) panel.classList.toggle('open'); };
+  // Rotation / redimensionnement : on repart d'une position propre.
+  window.addEventListener('resize', () => { panel.style.transform = ''; panel.classList.remove('dragging'); });
 }
 
 // ---------- Assistant de décodage du bus CAN ----------
@@ -825,7 +916,9 @@ async function closeDecode() {
   clearInterval(dec.timer);
   const id = dec.id;
   dec = null;
-  $('decode').hidden = true;
+  const box = $('decode');
+  box.classList.add('closing');
+  setTimeout(() => { box.hidden = true; box.classList.remove('closing'); }, 320);
   await db.from('devices').update({ decode_active: false }).eq('id', id);
   refresh();
 }
