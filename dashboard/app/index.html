@@ -693,9 +693,16 @@ function onlineState(d) {
   const sniff = d.current_mode === 'sniffer';
   const ageS = d.last_seen ? (Date.now() - new Date(d.last_seen)) / 1000 : Infinity;
   const parked = d.parked_interval_s || 1800;
-  if (ageS < (sniff ? 180 : 120)) return { level: 'ok', label: 'En ligne', live: true };
-  if (!sniff && ageS < parked + 600) return { level: 'ok', label: 'En veille', live: false, wake: Math.max(1, Math.round((parked - ageS) / 60)) };
-  return { level: 'bad', label: 'Hors ligne', live: false };
+  const off = { level: 'bad', label: 'Hors ligne', live: false };
+  if (sniff) return ageS < 180 ? { level: 'ok', label: 'En ligne', live: true } : off;
+  // Moteur tournant : le boitier envoie au moins toutes les ~5 s. Plus rien depuis 45 s :
+  // il est eteint ou sans reseau.
+  if (d.last_can_alive) return ageS < 45 ? { level: 'ok', label: 'En ligne', live: true } : off;
+  // Moteur arrete : apres son point, le boitier s'endort tout de suite (« En veille »),
+  // et doit revenir au plus tard a son prochain reveil (+ 5 min de marge pour la 4G).
+  if (ageS < 30) return { level: 'ok', label: 'En ligne', live: true };
+  if (ageS < parked + 300) return { level: 'ok', label: 'En veille', live: false, wake: Math.max(1, Math.round((parked - ageS) / 60)) };
+  return off;
 }
 function tile(icon, title, level, value, detail) {
   return `<div class="tile ${level}"><div class="tile-top"><span>${title}</span>${svg(icon)}</div>
@@ -2474,12 +2481,18 @@ function initLive() {
   subscribeLive();
   // Chaque seconde : « il y a … », duree depuis le demarrage, decompte du reveil (texte seul).
   setInterval(() => { if (!document.hidden) { tickLive(); playLive(); } }, 1000);
-  // Toutes les 15 s : le reste de l'affichage (en ligne / en veille, couleurs…), sans requete.
+  // Toutes les 5 s : l'etat change-t-il (en ligne / en veille / hors ligne) ? On ne
+  // redessine que si oui ; sinon, comme avant, une fois toutes les 15 s.
+  let lastStates = '', lastDraw = 0;
   setInterval(() => {
     if (document.hidden || !devices.length) return;
+    const st = devices.map((d) => onlineState(d).label).join('|');
+    if (st === lastStates && Date.now() - lastDraw < 15000) return;
+    lastStates = st;
+    lastDraw = Date.now();
     renderPanel();
     drawMarkers();
-  }, 15000);
+  }, 5000);
   // Secours : rafraichissement complet espace, jamais en arriere-plan.
   setInterval(() => {
     if (document.hidden) return;
