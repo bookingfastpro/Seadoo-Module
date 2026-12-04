@@ -263,6 +263,8 @@
   details.more > summary::after { content: ''; width: 8px; height: 8px; border-right: 2px solid var(--ink-2); border-bottom: 2px solid var(--ink-2); transform: rotate(45deg); margin: -4px 2px 0 4px; transition: transform .25s var(--ease); }
   details.more[open] > summary::after { transform: rotate(-135deg); margin-top: 4px; }
   details.more > .cmds { padding: 0 10px 10px; }
+  details.health-more { margin-top: 18px; }
+  details.health-more > .health-in { padding: 0 10px 10px; }
   .opts { display: grid; gap: 8px; }
   .opt[aria-pressed="true"] { border-color: var(--lagoon); box-shadow: 0 0 0 3px rgba(11, 122, 140, .18); }
   .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 2px 8px rgba(14, 42, 59, .14); }
@@ -540,7 +542,7 @@ let isAdmin = false, catalog = null;
 let me = null, shareRole = {};   // mon compte ; role sur les modules partages avec moi
 let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné ; 'rides' : ses balades ; 'ride' : une balade
 let ridesCache = [], rideSel = null;
-let moreOpen = false;
+let moreOpen = false, healthOpen = false;   // menus deroulants ouverts
 const qPrev = {};   // etat precedent des boutons rapides (pour animer un changement)   // menu « Reglages du boitier » ouvert
 let zonesCache = [], zoneLayers = {};
 
@@ -798,8 +800,10 @@ function renderPanel() {
     </details>`}
     ${isAdmin ? `<button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button>` : ''}
 
-    ${isAdmin ? `<h2 class="sec">État du boîtier</h2>
-    ${healthTiles(d, t, lastFix[d.id])}` : ''}
+    ${isAdmin ? `<details class="more health-more"${healthOpen ? ' open' : ''}>
+      <summary>${svg('box')}État du boîtier<small>${on.label}</small></summary>
+      <div class="health-in">${healthTiles(d, t, lastFix[d.id])}</div>
+    </details>` : ''}
 
     <h2 class="sec">Alertes</h2>
     ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${liveAgo(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
@@ -815,8 +819,10 @@ function renderPanel() {
     if (qPrev[key] !== undefined && qPrev[key] !== on) b.classList.add(on ? 'anim-on' : 'anim-off');
     qPrev[key] = on;
   }
-  const more = $('panelBody').querySelector('details.more');
+  const more = $('panelBody').querySelector('details.more:not(.health-more)');
   if (more) more.ontoggle = () => { moreOpen = more.open; };
+  const hm = $('panelBody').querySelector('details.health-more');
+  if (hm) hm.ontoggle = () => { healthOpen = hm.open; };
   const ib = $('installBtn');
   if (ib) ib.onclick = installApp;
   // L'aiguille part de la valeur affichée précédemment (pas de balayage à chaque rafraîchissement).
