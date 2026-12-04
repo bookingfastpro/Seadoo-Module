@@ -72,3 +72,15 @@ d'accueil, ouverture en plein écran, et ouverture possible sans réseau
 
 L'installation demande que le site soit servi en **HTTPS** (Coolify s'en charge
 avec le domaine configuré).
+
+## 9.6 Pages du site
+
+| Adresse | Page |
+|---|---|
+| `/` | Page d'accueil (présentation de NautiX, formulaire « Demander une démo ») |
+| `/app/` | Application : connexion puis tableau de bord |
+
+L'application installée (PWA) s'ouvre toujours sur `/app/`, la connexion. Les
+demandes envoyées depuis le formulaire arrivent dans la table `leads` de
+Supabase (Table Editor → leads) ; les visiteurs peuvent seulement en ajouter.
+Migration : `backend/supabase/migrations/007_leads.sql`.

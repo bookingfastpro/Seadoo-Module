@@ -5,8 +5,8 @@
 //   ligne), copie en cache pour l'ouverture hors ligne.
 // - Bibliothèques (Leaflet, Supabase, polices) : cache d'abord, mises à jour en fond.
 // - Données Supabase, tuiles de carte, MQTT : jamais interceptées (toujours en direct).
-const VERSION = 'nautix-v1';
-const SHELL = ['/', '/index.html', '/decode.js', '/manifest.webmanifest',
+const VERSION = 'nautix-v2';
+const SHELL = ['/', '/index.html', '/app/', '/app/index.html', '/decode.js', '/manifest.webmanifest',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/favicon.svg'];
 const LIBS = ['unpkg.com', 'cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
@@ -31,7 +31,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(req).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
       return res;
-    }).catch(() => caches.match(req).then((r) => r || (req.mode === 'navigate' ? caches.match('/index.html') : Response.error()))));
+    }).catch(() => caches.match(req).then((r) => r || (req.mode === 'navigate' ? caches.match(url.pathname.startsWith('/app') ? '/app/index.html' : '/index.html') : Response.error()))));
     return;
   }
 
