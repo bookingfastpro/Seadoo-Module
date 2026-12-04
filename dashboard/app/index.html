@@ -102,6 +102,7 @@
   .mod-sub { color: var(--ink-2); font-size: 13.5px; margin-top: 6px; }
   .mod-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .mod-tags .chip { font-size: 12px; padding: 3px 9px; }
+  .mod-tags .chip svg { width: 14px; height: 14px; flex: none; }
   .mod-side { display: grid; justify-items: end; gap: 2px; color: var(--ink-3); }
   .mod-side .big { font-size: 42px; color: var(--ink); }
   .mod-side svg { width: 22px; height: 22px; }
@@ -460,7 +461,7 @@ if (!cfg) document.body.innerHTML = '<p style="padding:24px">Fichier <code>confi
 const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
 let map, mapCentered = false, markers = {}, approx = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
-let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, lastTemp = {}, alertsCache = [];
+let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, lastTemp = {}, lastFuel = {}, alertsCache = [];
 let isAdmin = false, catalog = null;
 let me = null, shareRole = {};   // mon compte ; role sur les modules partages avec moi
 let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné
@@ -734,24 +735,18 @@ function renderList() {
   const items = devices.map((d) => {
     const t = latest[d.id] || {};
     const on = onlineState(d);
-    const sniff = d.current_mode === 'sniffer';
-    const speed = t.speed_kmh ?? t.gps_speed_kmh;
-    const moving = d.last_can_alive && speed != null;
-    const pos = t.fix ? 'Position GPS' : d.last_cell_lat != null ? 'Position approchée' : 'Pas de position';
+    const speed = d.last_can_alive ? (t.speed_kmh ?? t.gps_speed_kmh ?? 0) : 0;   // moteur éteint : à l'arrêt
+    const fuel = (t.fuel_pct != null ? t : lastFuel[d.id])?.fuel_pct;
     return `<button class="mod" data-id="${esc(d.id)}" aria-label="Ouvrir ${esc(d.name)}">
       <span>
         <span class="mod-name"><span class="led ${on.level}"></span>${esc(d.name)}</span>
         <div class="mod-sub">${on.label}, dernier contact ${liveAgo(d.last_seen)}</div>
         <div class="mod-tags">
           <span class="chip ${d.last_can_alive ? 'ok' : ''}"><span class="led"></span>Moteur ${d.last_can_alive ? 'allumé' : 'éteint'}</span>
-          <span class="chip ${t.fix ? 'ok' : 'warn'}"><span class="led"></span>${pos}</span>
-          ${sniff ? '<span class="chip sniff">Sniffer</span>' : ''}
-          ${d.outside_geofence ? '<span class="chip alert">Hors zone</span>' : ''}
-          ${d.box_batt_low ? '<span class="chip alert">Accu faible</span>' : ''}
-          ${roleOf(d) === 'owner' ? '' : '<span class="chip">Partagé</span>'}
+          <span class="chip ${fuel != null && fuel < 15 ? 'alert' : ''}">${svg('fuel')}Carburant ${fuel == null ? '—' : fmt(fuel) + ' %'}</span>
         </div>
       </span>
-      <span class="mod-side">${moving ? `<span class="big num">${fmt(speed)}</span><span class="unit">km/h</span>` : svg('next')}</span>
+      <span class="mod-side"><span class="big num">${fmt(speed)}</span><span class="unit">km/h</span></span>
     </button>`;
   }).join('');
   $('panelBody').innerHTML = `
@@ -899,7 +894,7 @@ async function refresh() {
   }
   if (selected && !devices.some((d) => d.id === selected)) { selected = null; view = 'list'; }
   await Promise.all(devices.map(async (d) => {
-    const [r, f, h, b, sg, tp] = await Promise.all([
+    const [r, f, h, b, sg, tp, fu] = await Promise.all([
       db.from('telemetry').select('*').eq('device_id', d.id).order('ts', { ascending: false }).limit(1),
       db.from('telemetry').select('ts').eq('device_id', d.id).eq('fix', true).order('ts', { ascending: false }).limit(1),
       // Heures moteur : le bus ne les donne que jet-ski reveille, on garde le dernier releve.
@@ -908,6 +903,7 @@ async function refresh() {
       // Dernier signal 4G mesure (99 = pas encore mesure juste apres l'accroche au reseau).
       db.from('telemetry').select('ts,rssi,operator').eq('device_id', d.id).not('rssi', 'is', null).neq('rssi', 99).order('ts', { ascending: false }).limit(1),
       db.from('telemetry').select('ts,coolant_c').eq('device_id', d.id).not('coolant_c', 'is', null).order('ts', { ascending: false }).limit(1),
+      db.from('telemetry').select('ts,fuel_pct').eq('device_id', d.id).not('fuel_pct', 'is', null).order('ts', { ascending: false }).limit(1),
     ]);
     latest[d.id] = r.data?.[0];
     lastFix[d.id] = f.data?.[0]?.ts;
@@ -915,6 +911,7 @@ async function refresh() {
     lastBatt[d.id] = b.data?.[0];
     lastSignal[d.id] = sg.data?.[0];
     lastTemp[d.id] = tp.data?.[0];
+    lastFuel[d.id] = fu.data?.[0];
   }));
   const a = await db.from('alerts').select('ts,message').order('ts', { ascending: false }).limit(6);
   alertsCache = a.data || [];
@@ -1710,6 +1707,7 @@ function onTelemetry(row) {
   if (row.batt_v != null) lastBatt[id] = row;
   if (row.rssi != null && row.rssi !== 99) lastSignal[id] = row;
   if (row.coolant_c != null) lastTemp[id] = row;
+  if (row.fuel_pct != null) lastFuel[id] = row;
   if (row.fix) {
     lastFix[id] = row.ts;
     if (track && trackFor === id && row.lat != null) track.addLatLng([row.lat, row.lon]);
