@@ -149,7 +149,7 @@
   .tach { position: relative; }
   .tach svg { width: 100%; display: block; overflow: visible; }
   .tach .track { fill: none; stroke: #DCE6E3; stroke-width: 14; stroke-linecap: round; }
-  .tach .fill { fill: none; stroke: var(--ink); stroke-width: 14; stroke-linecap: round; transition: stroke-dashoffset 1.1s var(--ease), stroke .4s; }
+  .tach .fill { fill: none; stroke: var(--ink); stroke-width: 14; stroke-linecap: round; transition: stroke-dashoffset .9s var(--ease), stroke .4s; }
   .tach .fill.red { stroke: var(--port); }
   .tach .ticks line { stroke: var(--ink-3); stroke-width: 2; }
   .tach-read { position: absolute; left: 0; right: 0; bottom: 2px; text-align: center; }
@@ -1570,6 +1570,51 @@ function onTelemetry(row) {
   devTimers[id] = setTimeout(() => reloadDevice(id), 1500);
 }
 
+// ---------- Regime seconde par seconde ----------
+// Moteur tournant, le boitier envoie toutes les ~5 s un paquet de releves pris chaque
+// seconde. On les rejoue a une seconde d'ecart : l'aiguille bouge chaque seconde
+// (quelques secondes apres la realite).
+const liveQueue = {};
+function onLiveBatch(row) {
+  const id = row.device_id;
+  if (!devices.some((x) => x.id === id) || !Array.isArray(row.rpm)) return;
+  const q = liveQueue[id] || (liveQueue[id] = []);
+  row.rpm.forEach((r, i) => q.push({ rpm: r, spd: Array.isArray(row.speed) ? row.speed[i] : null }));
+  // Retard trop grand (onglet en arriere-plan, 4G lente) : on saute aux releves recents.
+  if (q.length > 10) q.splice(0, q.length - 6);
+  const d = devices.find((x) => x.id === id);
+  d.last_seen = row.ts;
+  d.last_can_alive = true;
+}
+function playLive() {
+  for (const [id, q] of Object.entries(liveQueue)) {
+    if (!q.length) continue;
+    const smp = q.shift();
+    const t = latest[id] || (latest[id] = {});
+    if (smp.rpm != null) t.rpm = smp.rpm;
+    if (smp.spd != null) t.speed_kmh = smp.spd;
+    if (id === selected && view !== 'list') setGauge(t);
+  }
+}
+// Met a jour seulement le compte-tours et la vitesse (pas tout le panneau).
+function setGauge(t) {
+  const fill = $('panelBody').querySelector('.tach .fill');
+  if (!fill) return renderPanel();          // compteur pas encore affiche : premier rendu
+  const L = Math.PI * 80;
+  const frac = t.rpm == null ? 0 : Math.min(1, Math.max(0, t.rpm / RPM_MAX));
+  const off = (L * (1 - frac)).toFixed(1);
+  fill.style.strokeDashoffset = off;
+  fill.dataset.target = off;
+  fill.classList.toggle('red', frac > .85);
+  tachPrev[selected] = off;
+  const read = $('panelBody').querySelector('.tach-read .big');
+  if (read) read.textContent = t.rpm == null ? '—' : fmt(t.rpm);
+  $('panelBody').querySelector('.tach')?.setAttribute('aria-label', `Régime ${t.rpm == null ? 'inconnu' : fmt(t.rpm) + ' tours par minute'}`);
+  const sp = t.speed_kmh ?? t.gps_speed_kmh;
+  const spd = $('panelBody').querySelector('.speed .big');
+  if (spd) spd.textContent = sp == null ? '—' : fmt(sp);
+}
+
 function onAlert(row) {
   alertsCache = [row, ...alertsCache].slice(0, 6);
   toast(row.message);
@@ -1582,6 +1627,7 @@ function subscribeLive() {
   liveChannel = db.channel('nautix-live')
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'telemetry' }, (p) => onTelemetry(p.new))
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'alerts' }, (p) => onAlert(p.new))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'live_batches' }, (p) => onLiveBatch(p.new))
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         const was = liveState;
@@ -1596,7 +1642,7 @@ function subscribeLive() {
 function initLive() {
   subscribeLive();
   // Chaque seconde : « il y a … », duree depuis le demarrage, decompte du reveil (texte seul).
-  setInterval(() => { if (!document.hidden) tickLive(); }, 1000);
+  setInterval(() => { if (!document.hidden) { tickLive(); playLive(); } }, 1000);
   // Toutes les 15 s : le reste de l'affichage (en ligne / en veille, couleurs…), sans requete.
   setInterval(() => {
     if (document.hidden || !devices.length) return;

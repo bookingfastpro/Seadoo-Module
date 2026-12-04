@@ -1207,6 +1207,79 @@ static void addCellLocation(JsonDocument &doc, bool gpsFix) {
   c["cid"] = cid;
 }
 
+// ---------- Regime en direct ----------
+// Moteur tournant, une tache releve le regime (et la vitesse lue sur le bus, si decodee)
+// chaque seconde, meme pendant un envoi 4G. Les releves partent par paquets toutes les
+// ~5 s (sendLive) et le panel les rejoue seconde par seconde.
+#define LIVE_MAX 40
+#define LIVE_SEND_MS 4000
+static float liveRpm[LIVE_MAX], liveSpd[LIVE_MAX];
+static uint32_t liveLastMs = 0;
+static int liveN = 0;
+static bool liveHasSpd = false;
+static uint32_t lastLiveSendMs = 0;
+static portMUX_TYPE liveMux = portMUX_INITIALIZER_UNLOCKED;
+
+static int signalIndex(const char *name) {
+  for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++)
+    if (strcmp(sigs[i].name, name) == 0 && sigs[i].id != 0) return i;
+  return -1;
+}
+
+static void liveTask(void *) {
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    pollCan();                                   // garde le bus a jour pendant les envois 4G
+    if (!canAlive()) continue;
+    int ir = signalIndex("rpm"), is = signalIndex("speed_kmh");
+    float rpm, spd;
+    if (ir < 0 || !signalFresh(ir, rpm)) continue;
+    bool hasSpd = is >= 0 && signalFresh(is, spd);
+    portENTER_CRITICAL(&liveMux);
+    if (liveN == LIVE_MAX) {                     // plein (4G coupee) : on garde les plus recents
+      memmove(liveRpm, liveRpm + 1, (LIVE_MAX - 1) * sizeof(float));
+      memmove(liveSpd, liveSpd + 1, (LIVE_MAX - 1) * sizeof(float));
+      liveN--;
+    }
+    liveRpm[liveN] = rpm;
+    liveSpd[liveN] = hasSpd ? spd : -1;
+    liveHasSpd = liveHasSpd || hasSpd;
+    liveN++;
+    liveLastMs = millis();
+    portEXIT_CRITICAL(&liveMux);
+  }
+}
+
+// Ajoute les releves en attente au message (et vide le tampon).
+static void addLive(JsonDocument &doc) {
+  float r[LIVE_MAX], v[LIVE_MAX];
+  int n;
+  bool hs;
+  uint32_t last;
+  portENTER_CRITICAL(&liveMux);
+  n = liveN;
+  memcpy(r, liveRpm, n * sizeof(float));
+  memcpy(v, liveSpd, n * sizeof(float));
+  hs = liveHasSpd;
+  last = liveLastMs;
+  liveN = 0;
+  liveHasSpd = false;
+  portEXIT_CRITICAL(&liveMux);
+  if (!n) return;
+  JsonObject live = doc["live"].to<JsonObject>();
+  live["dt"] = 1000;
+  live["age"] = millis() - last;
+  JsonArray ar = live["rpm"].to<JsonArray>();
+  for (int i = 0; i < n; i++) ar.add((int)lroundf(r[i]));
+  if (hs) {
+    JsonArray as = live["spd"].to<JsonArray>();
+    for (int i = 0; i < n; i++) {
+      if (v[i] < 0) as.add(nullptr);
+      else as.add(serialized(String(v[i], 1)));
+    }
+  }
+}
+
 // Qualite du signal 4G (AT+CSQ, 0 a 31). Juste apres l'accroche au reseau, le modem
 // repond 99 (« pas encore mesure ») : on lui laisse jusqu'a 3 s pour mesurer.
 static int signalQuality() {
@@ -1267,6 +1340,7 @@ static void buildReportBody(String &body, bool fix, float lat, float lon, float 
   if (csq != 99) doc["rssi"] = csq;      // 99 = pas encore mesure : on n'envoie pas de faux signal
   doc["sig_ver"] = sigVer;
   addStatus(doc);
+  addLive(doc);
   addCellLocation(doc, fix);
   float vbat = readBatteryVolts();
   if (vbat >= 0) doc["batt_v"] = vbat;
@@ -1310,6 +1384,25 @@ static bool mqttEnsure() {
 #endif
 
 // Envoie un point au serveur. waitFix : attendre un fix GNSS (reveil a froid).
+// Envoi leger entre deux points complets : les releves de la seconde + les consignes.
+static void sendLive() {
+  lastLiveSendMs = millis();
+  if (!modemConnect()) return;
+  JsonDocument doc;
+  doc["device_id"] = devId;
+  doc["key"] = devKey;
+  doc["mode"] = "tracker";
+  doc["live_only"] = true;
+  doc["fw"] = fwVersion();
+  doc["sig_ver"] = sigVer;
+  addLive(doc);
+  if (doc["live"].isNull()) return;
+  String body, response;
+  serializeJson(doc, body);
+  int status = 0;
+  if (httpsPost(body, response, status) && status == 200) handleServerResponse(response);
+}
+
 static bool sendReport(bool waitFix) {
   if (!modemConnect()) return false;
   float lat, lon, speed, acc;
@@ -1882,6 +1975,7 @@ void setup() {
   if (workshopRequested()) workshopLoop();   // outil d'atelier : ne revient jamais
 
   if (snifferMode) snifferLoop();   // ne revient jamais
+  xTaskCreatePinnedToCore(liveTask, "live", 4096, nullptr, 1, nullptr, 0);   // regime chaque seconde
 
 #if COLLISION_ENABLE
   collisionInit();
@@ -1930,6 +2024,12 @@ void loop() {
     sendReport(!reportedOnce && !alive);
     reportedOnce = true;
     lastReportMs = millis();
+    lastLiveSendMs = lastReportMs;
+    return;
+  }
+  // Moteur tournant : regime en direct toutes les ~5 s entre deux points complets.
+  if (alive && now - lastLiveSendMs >= LIVE_SEND_MS) {
+    sendLive();
     return;
   }
 

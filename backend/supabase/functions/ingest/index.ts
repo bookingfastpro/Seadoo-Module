@@ -132,6 +132,30 @@ Deno.serve(async (req) => {
     await supabase.from("devices").update(fix).eq("id", dev.id);
   }
 
+  // Regime en direct : paquet de releves pris chaque seconde moteur tournant (envoye
+  // toutes les ~5 s). Le panel le recoit (Realtime) et le rejoue seconde par seconde.
+  const live = p.live as Record<string, unknown> | undefined;
+  if (live && typeof live === "object" && Array.isArray(live.rpm) && live.rpm.length) {
+    const clean = (a: unknown) => Array.isArray(a) ? a.slice(-60).map((v) => num(v)) : null;
+    await supabase.from("live_batches").insert({
+      device_id: dev.id,
+      dt_ms: num(live.dt) ?? 1000,
+      age_ms: Math.max(0, num(live.age) ?? 0),
+      rpm: clean(live.rpm),
+      speed: clean(live.spd),
+    });
+    // Table tampon : 10 dernieres minutes seulement (purge de temps en temps).
+    if (Math.random() < 0.1) {
+      await supabase.from("live_batches").delete().lt("ts", new Date(Date.now() - 600000).toISOString());
+    }
+  }
+  // Envoi « direct seul » : pas de point d'historique, juste le contact et les consignes.
+  if (p.live_only === true) {
+    await supabase.from("devices").update({ last_seen: new Date().toISOString(), last_can_alive: true })
+      .eq("id", dev.id);
+    return reply(await commands(dev, p.sig_ver, p.fw));
+  }
+
   // Mise a jour a distance : le boitier demande un morceau du firmware cible.
   // Reponse brute (octets), lue par le modem avec +HTTPREAD.
   const oc = p.ota_chunk as Record<string, unknown> | undefined;

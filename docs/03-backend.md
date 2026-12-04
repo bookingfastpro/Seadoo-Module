@@ -13,7 +13,7 @@ jet-skis). Trois éléments : la base, la fonction `ingest`, le tableau de bord.
    `005_cell_location.sql` (position approximative par l'antenne 4G, via la
    base publique BeaconDB, quand le GPS ne capte pas) et `006_decode_assistant.sql`
    (assistant de décodage du bus CAN, docs/02 section 2.0), `007_leads.sql`
-   (demandes de contact de la page d'accueil) et `008_box_battery.sql` (accu du boîtier) `009_ota.sql` (mise à jour du logiciel à distance, stockage privé « firmware ») `010_accounts.sql` (comptes clients, numéros de série, appairage, catalogue compatible) `011_recycle.sql` (recyclage d'un boîtier par le super-admin, depuis l'atelier) `012_fw_built.sql` (date de compilation du logiciel du boîtier) `013_realtime.sql` (panel en direct) et `014_fw_target_built.sql` (jamais de retour à une version plus ancienne).
+   (demandes de contact de la page d'accueil) et `008_box_battery.sql` (accu du boîtier) `009_ota.sql` (mise à jour du logiciel à distance, stockage privé « firmware ») `010_accounts.sql` (comptes clients, numéros de série, appairage, catalogue compatible) `011_recycle.sql` (recyclage d'un boîtier par le super-admin, depuis l'atelier) `012_fw_built.sql` (date de compilation du logiciel du boîtier) `013_realtime.sql` (panel en direct) `014_fw_target_built.sql` (jamais de retour à une version plus ancienne) et `015_live.sql` (régime en direct, seconde par seconde).
    - Pour devenir super-admin : Authentication → Users → copie ton `user id`, puis
      dans le SQL Editor : `insert into public.admins (user_id) values ('TON-UUID');`
    - Le catalogue démarre avec les deux GTX ; un super-admin y ajoute d'autres
