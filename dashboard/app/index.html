@@ -215,8 +215,11 @@
   .cmd:disabled { opacity: .5; cursor: default; }
   /* Commandes principales : compactes, avec icone */
   .cmds.quick { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .cmd.q { min-height: 0; padding: 10px 10px 9px; gap: 2px; justify-items: start; }
-  .cmd.q svg { width: 20px; height: 20px; color: var(--ink-2); margin-bottom: 4px; }
+  .cmd.q { min-height: 0; padding: 12px 8px; gap: 6px; justify-items: center; text-align: center; }
+  .cmd.q.on { background: #E3F4EB; border-color: #8FCFAE; }
+  .cmd.q.on b { color: #1F7A55; }
+  .cmd.q.wait { border-color: var(--amber); }
+  .cmd.q svg { width: 22px; height: 22px; color: var(--ink-3); }
   .cmd.q.on svg { color: #1F7A55; }
   .cmd.q.alert svg { color: var(--port); }
   .cmd.q b { font-size: 13px; }
@@ -750,9 +753,9 @@ function renderPanel() {
 
     ${role === 'viewer' ? '' : `<h2 class="sec">Commandes</h2>
     <div class="cmds quick">
-      ${qcmd('inhibit', 'power', 'Démarrage', d.start_inhibit ? 'Bloqué' : 'Autorisé', (d.start_inhibit ? 'alert' : 'on') + (inhibitPending ? ' wait' : ''), inhibitPending ? 'title="Changement envoyé, appliqué au prochain contact"' : '')}
-      ${qcmd('collide', 'radar', 'Anti-collision', `${fmt(d.collision_radius_m)} m`)}
-      ${qcmd('limit', 'speed', 'Bridage', d.speed_limit ? 'Activé' : 'Désactivé', d.speed_limit ? 'alert' : '')}
+      ${qcmd('inhibit', 'power', 'Démarrage', !d.start_inhibit, inhibitPending, inhibitPending ? 'Changement envoyé, appliqué au prochain contact' : d.start_inhibit ? 'Démarrage bloqué' : 'Démarrage autorisé')}
+      ${qcmd('collide', 'radar', 'Anti-collision', d.collision_radius_m > 0, false, `Rayon de ${fmt(d.collision_radius_m)} m`)}
+      ${qcmd('limit', 'speed', 'Bridage', !!d.speed_limit, false, d.speed_limit ? 'Bridage activé' : 'Bridage désactivé')}
     </div>
     <details class="more"${moreOpen ? ' open' : ''}>
       <summary>${svg('gear')}Réglages du boîtier<small>${SLEEP_MODES[sleepOf(d)].label}${owner ? ` · ${d.mode === 'sniffer' ? 'Sniffer' : 'Suivi'}` : ''}</small></summary>
@@ -1587,8 +1590,9 @@ async function editZone(id) {
 }
 
 // ---------- Bouton de commande ----------
-const qcmd = (act, icon, title, state, cls = '', extra = '') =>
-  `<button class="cmd q ${cls}" data-act="${act}" ${extra}>${svg(icon)}<b>${title}</b><span>${state}</span></button>`;
+// Bouton compact : icone + nom, vert si actif (orange : changement pas encore applique).
+const qcmd = (act, icon, title, active, pending, tip) =>
+  `<button class="cmd q ${active ? 'on' : ''} ${pending ? 'wait' : ''}" data-act="${act}" aria-pressed="${active}" title="${esc(tip)}">${svg(icon)}<b>${title}</b></button>`;
 const cmd = (act, title, state, cls = '', extra = '') =>
   `<button class="cmd ${cls}" data-act="${act}" ${extra}><b>${title}</b><span>${state}</span></button>`;
 
