@@ -31,6 +31,13 @@
 #include "collision.h"
 #include "throttle.h"
 
+// Identite du boitier, en memoire (NVS) : le meme logiciel sert a tous les boitiers.
+// Numero de serie tire de la puce, cle et code d'appairage tires au sort au premier
+// demarrage (voir loadIdentity). Un ancien config.h avec DEVICE_ID/DEVICE_KEY sert
+// seulement a reprendre l'identite d'un boitier deja en service.
+static String devId, devKey, devSerial, claimCode, claimHash;
+static const char FW_MARK[] = "NAUTIX-FW:t-sim7600";   // reconnu par le panel avant une mise a jour
+
 #ifndef SNIFFER_WEB
 #define SNIFFER_WEB 1          // page web locale en mode sniffer (voir sniffer_web.h)
 #endif
@@ -554,7 +561,7 @@ static void onBeacon(const uint8_t *, const uint8_t *data, int len) {
   Beacon b;
   memcpy(&b, data, sizeof(b));
   if (b.magic != BEACON_MAGIC) return;
-  if (strncmp(b.id, DEVICE_ID, sizeof(b.id)) == 0) return;  // ignorer son propre echo
+  if (strncmp(b.id, devId.c_str(), sizeof(b.id)) == 0) return;  // ignorer son propre echo
   int slot = -1, freeSlot = -1;
   for (int i = 0; i < 8; i++) {
     if (peers[i].lastMs && strncmp(peers[i].id, b.id, sizeof(b.id)) == 0) { slot = i; break; }
@@ -588,7 +595,7 @@ static void collisionBroadcast() {
   if (!ownState.valid) return;
   Beacon b = {BEACON_MAGIC, {0}, ownState.lat, ownState.lon,
               ownState.speed_mps, ownState.heading_deg, collisionRadius, ++ownSeq};
-  strncpy(b.id, DEVICE_ID, sizeof(b.id));
+  strncpy(b.id, devId.c_str(), sizeof(b.id));
   esp_now_send(BCAST_ADDR, (uint8_t *)&b, sizeof(b));
 }
 
@@ -923,7 +930,7 @@ static int httpReadBinary(uint32_t off, uint32_t n, uint8_t *dst) {
 
 // Demande un morceau du firmware cible a la fonction ingest.
 static bool otaFetchChunk(const char *v, uint32_t off, uint32_t len, uint8_t *dst) {
-  String body = String("{\"device_id\":\"" DEVICE_ID "\",\"key\":\"" DEVICE_KEY "\",\"ota_chunk\":{\"v\":\"") +
+  String body = String("{\"device_id\":\"") + devId + "\",\"key\":\"" + devKey + "\",\"ota_chunk\":{\"v\":\"" +
                 v + "\",\"off\":" + String(off) + ",\"len\":" + String(len) + "}}";
   int status = 0, rlen = 0;
   bool ok = httpPostSend(body, status, rlen) && status == 200 && rlen == (int)len;
@@ -1166,6 +1173,8 @@ static void addCellLocation(JsonDocument &doc, bool gpsFix) {
 static void addStatus(JsonDocument &doc) {
   doc["uptime_s"] = millis() / 1000;
   doc["fw"] = fwVersion();
+  doc["serial"] = devSerial;
+  doc["claim_h"] = claimHash;   // permet au serveur d'enregistrer un boitier neuf
   if (otaError.length()) doc["ota_error"] = otaError;
   // Accu 18650 du boitier : c'est lui qui le fait vivre contact coupe. Avec l'USB ou le
   // jet-ski branche, la mesure inclut la tension de charge.
@@ -1192,8 +1201,8 @@ static void addStatus(JsonDocument &doc) {
 // Construit le JSON d'un point (identique pour HTTPS et MQTT).
 static void buildReportBody(String &body, bool fix, float lat, float lon, float speed, float acc) {
   JsonDocument doc;
-  doc["device_id"] = DEVICE_ID;
-  doc["key"] = DEVICE_KEY;
+  doc["device_id"] = devId;
+  doc["key"] = devKey;
   doc["mode"] = "tracker";
   doc["fix"] = fix;
   if (fix) {
@@ -1225,8 +1234,8 @@ static void mqttCallback(char *, byte *payload, unsigned int len) {
 static bool mqttEnsure() {
   if (!modemConnect()) return false;
   if (mqtt.connected()) return true;
-  snprintf(telTopic, sizeof(telTopic), "seadoo/%s/telemetry", DEVICE_ID);
-  snprintf(cmdTopic, sizeof(cmdTopic), "seadoo/%s/cmd", DEVICE_ID);
+  snprintf(telTopic, sizeof(telTopic), "seadoo/%s/telemetry", devId.c_str());
+  snprintf(cmdTopic, sizeof(cmdTopic), "seadoo/%s/cmd", devId.c_str());
 #if MQTT_USE_TLS
 #ifdef MQTT_CA_CERT
   netClient.setCACert(MQTT_CA_CERT);   // verifie le certificat du broker
@@ -1238,7 +1247,7 @@ static bool mqttEnsure() {
   mqtt.setBufferSize(1024);
   mqtt.setKeepAlive(30);
   mqtt.setCallback(mqttCallback);
-  String cid = String("seadoo-") + DEVICE_ID;
+  String cid = String("seadoo-") + devId;
   if (!mqtt.connect(cid.c_str(), MQTT_USER, MQTT_PASS)) {
     Serial.printf("MQTT : echec connexion (etat %d)\n", mqtt.state());
     return false;
@@ -1332,7 +1341,7 @@ static bool sendCaptureResult(const String &step) {
 
   String body;
   body.reserve(512 + n * 260);
-  body += "{\"device_id\":\"" DEVICE_ID "\",\"key\":\"" DEVICE_KEY "\",\"mode\":\"sniffer\",\"capture_result\":{\"step\":\"";
+  body += "{\"device_id\":\"" + devId + "\",\"key\":\"" + devKey + "\",\"mode\":\"sniffer\",\"capture_result\":{\"step\":\"";
   body += step;
   body += "\",\"dur_ms\":" + String(dur) + ",\"frames\":" + String(frames) + ",\"overflow\":" + String(overflow) + ",\"ids\":[";
   for (int i = 0; i < n; i++) {
@@ -1386,7 +1395,7 @@ static bool sendSeriesResult(const String &step) {
   }
   String body;
   body.reserve(800 + n * (ncol * 2 + 14) + konst.length());
-  body += "{\"device_id\":\"" DEVICE_ID "\",\"key\":\"" DEVICE_KEY "\",\"mode\":\"sniffer\",\"capture_result\":{\"step\":\"";
+  body += "{\"device_id\":\"" + devId + "\",\"key\":\"" + devKey + "\",\"mode\":\"sniffer\",\"capture_result\":{\"step\":\"";
   body += step;
   body += "\",\"dur_ms\":" + String(millis() - serStartMs) + ",\"frames\":" + String(n) + ",\"series\":{\"ids\":[";
   for (int i = 0; i < nc; i++) { if (i) body += ','; body += '[' + String(serIds[i].id) + ',' + String(serIds[i].dlc) + ']'; }
@@ -1443,8 +1452,8 @@ static void handleCapture(JsonDocument &r) {
 static void snifferHeartbeat() {
   if (!modemConnect()) return;
   JsonDocument doc;
-  doc["device_id"] = DEVICE_ID;
-  doc["key"] = DEVICE_KEY;
+  doc["device_id"] = devId;
+  doc["key"] = devKey;
   doc["mode"] = "sniffer";
   doc["fix"] = (bool)snifFix;
   if (snifFix) {
@@ -1529,16 +1538,65 @@ static void startSnifferNetTask() {
   xTaskCreatePinnedToCore(snifferNetTask, "snifnet", 12288, nullptr, 1, nullptr, 0);
 }
 
+// ---------- Identite ----------
+static String randomText(const char *alphabet, int n) {
+  String out;
+  int m = strlen(alphabet);
+  for (int i = 0; i < n; i++) out += alphabet[esp_random() % m];
+  return out;
+}
+
+static String sha256Hex(const String &text) {
+  uint8_t h[32];
+  mbedtls_sha256_ret((const unsigned char *)text.c_str(), text.length(), h, 0);
+  char hex[65];
+  for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", h[i]);
+  return String(hex);
+}
+
+static void loadIdentity() {
+  uint8_t mac[6];
+  esp_efuse_mac_get_default(mac);
+  char s[16];
+  snprintf(s, sizeof(s), "NX-%02X%02X%02X%02X", mac[2], mac[3], mac[4], mac[5]);
+  devSerial = s;
+  devId = prefs.getString("dev_id", "");
+  devKey = prefs.getString("dev_key", "");
+#if defined(DEVICE_ID) && defined(DEVICE_KEY)
+  if (!devId.length()) {               // boitier deja en service : on garde son identite
+    devId = DEVICE_ID;
+    devKey = DEVICE_KEY;
+    prefs.putString("dev_id", devId);
+    prefs.putString("dev_key", devKey);
+  }
+#endif
+  if (!devId.length() || devKey.length() < 32) {   // boitier neuf
+    devId = devSerial;
+    devKey = randomText("0123456789abcdef", 48);
+    prefs.putString("dev_id", devId);
+    prefs.putString("dev_key", devKey);
+    Serial.println("# Identite creee pour ce boitier");
+  }
+  claimCode = prefs.getString("claim", "");
+  if (claimCode.length() != 8) {
+    // Sans caracteres ambigus (0/O, 1/I/L) : il est recopie a la main depuis l'etiquette.
+    claimCode = randomText("ABCDEFGHJKMNPQRSTUVWXYZ23456789", 8);
+    prefs.putString("claim", claimCode);
+  }
+  claimHash = sha256Hex(claimCode);
+}
+
 // ---------- Programme principal ----------
 void setup() {
   Serial.begin(115200);
   pinMode(LED_PIN, OUTPUT);
   delay(200);
-  Serial.printf("\nBoitier [%s] - %s %s %s (profil : %s)\n", DEVICE_ID, VEHICLE_MAKE, VEHICLE_MODEL,
-                VEHICLE_YEAR, PROFILE_NAME);
-  Serial.printf("Logiciel : version %s\n", fwVersion());
-
   prefs.begin("seadoo", false);
+  loadIdentity();
+  Serial.printf("\nBoitier NautiX [%s] - profil par defaut : %s\n", devId.c_str(), PROFILE_NAME);
+  Serial.printf("Numero de serie : %s | Code d'appairage : %s-%s\n", devSerial.c_str(),
+                claimCode.substring(0, 4).c_str(), claimCode.substring(4).c_str());
+  Serial.printf("Logiciel : version %s (%s)\n", fwVersion(), FW_MARK);
   inhibitWanted = prefs.getBool("inhibit_w", false);
   activeIntervalS = prefs.getUInt("active_s", ACTIVE_INTERVAL_S);
   parkedIntervalS = prefs.getUInt("parked_s", PARKED_INTERVAL_S);

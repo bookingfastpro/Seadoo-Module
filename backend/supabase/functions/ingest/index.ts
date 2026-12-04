@@ -22,6 +22,8 @@ function distanceM(lat1: number, lon1: number, lat2: number, lon2: number): numb
   return 2 * 6371000 * Math.asin(Math.sqrt(a));
 }
 
+const SERIAL_RE = /^NX-[0-9A-F]{8}$/;
+
 const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 
@@ -73,10 +75,28 @@ Deno.serve(async (req) => {
     return new Response("missing device_id/key", { status: 400 });
   }
 
-  const { data: dev } = await supabase.from("devices").select("*").eq("id", p.device_id)
+  let { data: dev } = await supabase.from("devices").select("*").eq("id", p.device_id)
     .maybeSingle();
+  const serial = typeof p.serial === "string" && SERIAL_RE.test(p.serial) ? p.serial : null;
+  const claimH = typeof p.claim_h === "string" && /^[0-9a-f]{64}$/.test(p.claim_h) ? p.claim_h : null;
+  // Boitier neuf : il s'enregistre a son premier contact (identifiant = numero de serie).
+  // Il reste sans proprietaire jusqu'a ce qu'un client le relie avec le code de l'etiquette.
+  if (!dev && serial && claimH && p.device_id === serial && (p.key as string).length >= 32) {
+    const { data: created, error } = await supabase.from("devices").insert({
+      id: serial, serial, name: serial, key_hash: await sha256Hex(p.key), claim_hash: claimH,
+    }).select("*").maybeSingle();
+    if (error && error.code !== "23505") return new Response(error.message, { status: 500 });
+    dev = created ?? (await supabase.from("devices").select("*").eq("id", serial).maybeSingle()).data;
+  }
   if (!dev || dev.key_hash !== await sha256Hex(p.key)) {
     return new Response("unauthorized", { status: 401 });
+  }
+  // Boitier deja en service avant les numeros de serie : on note son numero et son code.
+  if ((!dev.serial && serial) || (!dev.claim_hash && claimH)) {
+    const fix: Record<string, unknown> = {};
+    if (!dev.serial && serial) fix.serial = serial;
+    if (!dev.claim_hash && claimH) fix.claim_hash = claimH;
+    await supabase.from("devices").update(fix).eq("id", dev.id);
   }
 
   // Mise a jour a distance : le boitier demande un morceau du firmware cible.

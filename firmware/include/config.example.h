@@ -2,18 +2,17 @@
 // config.h est ignore par git : vos cles ne partent pas sur GitHub.
 #pragma once
 
-// ---------- Identite du boitier (un config.h par vehicule) ----------
-#define DEVICE_ID   "gtx-2023"                 // doit exister dans la table "devices"
-#define DEVICE_KEY  "CHANGER-MOI-cle-longue-aleatoire"
+// ---------- Identite du boitier ----------
+// Rien a mettre : chaque boitier cree au premier demarrage son numero de serie
+// (tire de sa puce), sa cle et son code d'appairage, et s'enregistre tout seul.
+// Le meme logiciel sert donc a tous les boitiers. Seul un boitier deja en service
+// avant ce systeme garde ici son ancienne identite (reprise une fois en memoire) :
+// #define DEVICE_ID   "gtx-2023"
+// #define DEVICE_KEY  "ancienne-cle"
 
-// ---------- Vehicule (determine le PROFIL a charger) ----------
-// Chaque modele a son decodage CAN et sa commande de bridage, dans profiles/.
-// Choisir le fichier correspondant au vehicule de CE boitier.
-#define VEHICLE_TYPE    "jetski"               // jetski | boat | ...
-#define VEHICLE_MAKE    "Sea-Doo"
-#define VEHICLE_MODEL   "GTX"
-#define VEHICLE_YEAR    "2023"
-#define VEHICLE_PROFILE "profiles/gtx-2023.h"  // ex. profiles/gtx-2026.h pour le 2026
+// ---------- Profil (valeurs que le boitier sait lire) ----------
+// Le decodage vient du vehicule choisi dans l'app : garder le profil universel.
+#define VEHICLE_PROFILE "profiles/generic.h"
 
 // ---------- Reseau ----------
 #define APN         "iot.1nce.net"             // APN de votre carte SIM M2M

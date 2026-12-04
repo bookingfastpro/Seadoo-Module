@@ -102,6 +102,7 @@
   .back { margin: -6px 0 10px -10px; }
   .craft-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
   .craft-id { color: var(--ink-3); font-size: 13px; margin-top: 6px; }
+  .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--lagoon); text-decoration: underline; cursor: pointer; }
   .rename { flex: none; width: 40px; height: 40px; border-radius: 12px; border: 1.5px solid var(--rule); background: transparent; color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
   .rename:hover { color: var(--ink); border-color: var(--ink-2); }
   .rename svg { width: 18px; height: 18px; }
@@ -222,6 +223,16 @@
   .dialog h3 { font-family: var(--display); font-weight: 800; font-size: 28px; margin: 0; line-height: 1; }
   .dialog p { margin: 0; color: var(--ink-2); }
   .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+  .field select { height: 48px; padding: 0 12px; border-radius: var(--r-ctl); border: 1.5px solid var(--rule); background: #fff; font-size: 16px; color: var(--ink); }
+  .field select:focus { border-color: var(--lagoon); outline: none; box-shadow: 0 0 0 3px rgba(11, 122, 140, .18); }
+  .field select:disabled { opacity: .5; }
+  .field .hint { font-weight: 400; color: var(--ink-3); font-size: 12px; }
+  .dialog .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .dialog .row3 { display: grid; grid-template-columns: 1.2fr 1fr .8fr; gap: 8px; }
+  .dialog .form-err { color: var(--port); font-size: 14px; font-weight: 600; margin: 0; }
+  .dialog .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
+  .fleet-head .btn { min-height: 38px; padding: 0 14px; font-size: 14px; }
+  .release { color: var(--port); margin: 18px auto 0; display: flex; }
   @keyframes fade { from { opacity: 0; } }
   @keyframes rise { from { opacity: 0; transform: translateY(18px) scale(.98); } }
   #toast { position: fixed; z-index: 3500; left: 50%; bottom: 24px; transform: translate(-50%, 140%); background: var(--ink); color: var(--foam); padding: 12px 18px; border-radius: 14px;
@@ -383,6 +394,7 @@ const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
 let map, mapCentered = false, markers = {}, approx = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
 let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, alertsCache = [];
+let isAdmin = false, catalog = null;
 let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné
 
 // ---------- Petites aides ----------
@@ -562,7 +574,7 @@ function renderPanel() {
     <button class="btn quiet back" data-act="back">${svg('back')}Tous les modules</button>
     <section class="craft">
       <div class="craft-title"><h1>${esc(d.name)}</h1><button class="rename" data-act="rename" title="Renommer" aria-label="Renommer ${esc(d.name)}">${svg('edit')}</button></div>
-      <div class="craft-id">Module ${esc(d.id)}</div>
+      <div class="craft-id">${d.vehicle_make ? `${esc(d.vehicle_make)} ${esc(d.vehicle_model || '')} ${esc(d.vehicle_year || '')} · ` : ''}N° ${esc(d.serial || d.id)} · <button class="linkish" data-act="vehicle">Changer de véhicule</button></div>
       <div class="craft-meta">
         <span class="chip ${on.level}"><span class="led"></span>${on.label}</span>
         <span class="chip ${d.last_can_alive ? 'ok' : ''}"><span class="led"></span>Moteur ${d.last_can_alive ? 'allumé' : 'éteint'}</span>
@@ -610,12 +622,13 @@ function renderPanel() {
         <div><b>Bridage de vitesse</b><small>Engin sans pilote uniquement</small></div>
         <button class="switch danger" role="switch" aria-checked="${!!d.speed_limit}" data-act="limit" aria-label="Bridage de vitesse"></button>
       </div>
-      ${firmwareCtl(d)}
+      ${isAdmin ? firmwareCtl(d) : ''}
     </div>
-    <button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button>
+    ${isAdmin ? `<button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button>` : ''}
 
     <h2 class="sec">Alertes</h2>
     ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${ago(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
+    <button class="btn quiet release" data-act="release">Retirer ce module de mon compte</button>
     ${installBlock()}
   `;
   $('panelBody').scrollTop = keepScroll;
@@ -659,13 +672,14 @@ function renderList() {
     </button>`;
   }).join('');
   $('panelBody').innerHTML = `
-    <div class="fleet-head"><h1>Mes modules</h1><span class="muted small">${devices.length} module${devices.length > 1 ? 's' : ''}</span></div>
-    ${devices.length ? `<div class="mods">${items}</div>` : '<div class="empty">Aucun module enregistré pour l’instant. Un module apparaît ici dès qu’il est ajouté à ton compte.</div>'}
+    <div class="fleet-head"><h1>Mes modules</h1><button class="btn buoy" data-add>+ Ajouter</button></div>
+    ${devices.length ? `<div class="mods">${items}</div>` : '<div class="empty">Aucun module sur ton compte. Appuie sur <b>Ajouter</b> et saisis le numéro de série et le code inscrits sur l’étiquette du boîtier.</div>'}
     <h2 class="sec">Alertes</h2>
     ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${ago(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
     ${installBlock()}`;
   $('panelBody').scrollTop = keepScroll;
   for (const b of $('panelBody').querySelectorAll('.mod')) b.onclick = () => selectDevice(b.dataset.id);
+  for (const b of $('panelBody').querySelectorAll('[data-add]')) b.onclick = () => addModule();
   const ib = $('installBtn');
   if (ib) ib.onclick = installApp;
 }
@@ -780,7 +794,7 @@ async function drawSelected() {
 // ---------- Données ----------
 async function refresh() {
   const { data, error } = await db.from('devices')
-    .select('id,name,mode,current_mode,fw_version,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
+    .select('id,name,serial,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m')
     .order('name');
   if (error) { $('panelBody').innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
   devices = data || [];
@@ -803,6 +817,139 @@ async function refresh() {
   renderPanel();
   drawMarkers();
   await drawSelected();
+}
+
+// ---------- Ajouter un module / choisir le vehicule ----------
+async function loadCatalog() {
+  if (catalog) return catalog;
+  const { data, error } = await db.from('vehicle_models').select('id,type,make,model,year,enabled,signals').order('make').order('model').order('year');
+  if (error) { toast(error.message); return []; }
+  // Compatible = actif et decodage connu. Le super-admin voit aussi les autres (a decoder).
+  catalog = (data || []).filter((m) => (m.enabled && m.signals) || isAdmin)
+    .map((m) => ({ ...m, ok: !!(m.enabled && m.signals) }));
+  return catalog;
+}
+const uniq = (a) => [...new Set(a)];
+
+// Listes Marque > Modele > Annee : chaque liste ne propose que ce qui existe dans le catalogue.
+const vehicleFields = () => `<div class="row3">
+      <label class="field">Marque<select id="vMake" required></select></label>
+      <label class="field">Modèle<select id="vModel" required></select></label>
+      <label class="field">Année<select id="vYear" required></select></label>
+    </div><p class="muted small" id="vNote" style="margin:0"></p>`;
+function wireVehicle(cat, cur) {
+  const mk = $('vMake'), md = $('vModel'), yr = $('vYear');
+  const opts = (sel, vals, keep) => {
+    sel.innerHTML = vals.map((v) => `<option${v === keep ? ' selected' : ''}>${esc(v)}</option>`).join('');
+    sel.disabled = vals.length === 0;
+  };
+  const pick = () => cat.find((m) => m.make === mk.value && m.model === md.value && m.year === yr.value);
+  const fillYear = (keep) => {
+    opts(yr, uniq(cat.filter((m) => m.make === mk.value && m.model === md.value).map((m) => m.year)).sort().reverse(), keep);
+    const m = pick();
+    $('vNote').textContent = m && !m.ok ? 'Pas encore décodé : visible car tu es super-admin.' : '';
+  };
+  const fillModel = (keep, keepY) => {
+    opts(md, uniq(cat.filter((m) => m.make === mk.value).map((m) => m.model)), keep);
+    fillYear(keepY);
+  };
+  opts(mk, uniq(cat.map((m) => m.make)), cur?.make);
+  fillModel(cur?.model, cur?.year);
+  mk.onchange = () => fillModel();
+  md.onchange = () => fillYear();
+  yr.onchange = () => fillYear(yr.value);
+  return pick;
+}
+
+// Fenetre de saisie : submit() renvoie true pour fermer, ou un message d'erreur a afficher.
+function formDialog(html, okLabel, submit) {
+  const host = $('dialogHost');
+  host.innerHTML = `<div class="scrim"><form class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgT">${html}
+    <p class="form-err" id="dlgErr" hidden></p>
+    <div class="actions"><button type="button" class="btn line" id="dlgNo">Annuler</button><button class="btn buoy" id="dlgOk">${esc(okLabel)}</button></div></form></div>`;
+  return new Promise((resolve) => {
+    const form = host.querySelector('form');
+    const close = (v) => {
+      resolve(v);
+      const scrim = host.querySelector('.scrim');
+      if (!scrim) return;
+      scrim.classList.add('closing');
+      setTimeout(() => { if (host.firstElementChild === scrim) host.innerHTML = ''; }, 240);
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const ok = $('dlgOk');
+      ok.disabled = true;
+      $('dlgErr').hidden = true;
+      const err = await submit();
+      ok.disabled = false;
+      if (err === true) return close(true);
+      $('dlgErr').textContent = err;
+      $('dlgErr').hidden = false;
+    };
+    $('dlgNo').onclick = () => close(null);
+    host.querySelector('.scrim').onclick = (e) => { if (e.target.classList.contains('scrim')) close(null); };
+    form.onkeydown = (e) => { if (e.key === 'Escape') close(null); };
+  });
+}
+
+async function addModule() {
+  const cat = await loadCatalog();
+  if (!cat.length) return toast('Aucun véhicule compatible dans le catalogue pour l’instant');
+  let newId = null, pick = () => null;
+  const p = formDialog(`<h3 id="dlgT">Ajouter un module</h3>
+    <p>Le numéro de série et le code sont sur l’étiquette du boîtier. Le boîtier doit s’être allumé une fois avec la 4G.</p>
+    <div class="row2">
+      <label class="field">Numéro de série<input class="input code" id="aSerial" placeholder="NX-XXXXXXXX" maxlength="11" autocomplete="off" required></label>
+      <label class="field">Code d’appairage<input class="input code" id="aCode" placeholder="XXXX-XXXX" maxlength="9" autocomplete="off" required></label>
+    </div>
+    ${vehicleFields()}
+    <label class="field">Nom du module <span class="hint">(facultatif)</span><input class="input" id="aName" maxlength="40" placeholder="ex. Jet-ski n°3" autocomplete="off"></label>`,
+  'Ajouter le module', async () => {
+    const m = pick();
+    if (!m) return 'Choisis le véhicule';
+    const name = $('aName').value.trim() || `${m.make} ${m.model} ${m.year}`;
+    const { data, error } = await db.rpc('claim_device', { p_serial: $('aSerial').value, p_code: $('aCode').value, p_name: name, p_model: m.id });
+    if (error) return error.message;
+    if (!data?.ok) return data?.error || 'Ajout impossible';
+    newId = data.id;
+    return true;
+  });
+  pick = wireVehicle(cat);
+  // Saisie guidee : majuscules, tirets ajoutes tout seuls.
+  $('aSerial').oninput = (e) => {
+    let v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (v.startsWith('NX')) v = v.slice(2);
+    e.target.value = v ? 'NX-' + v.slice(0, 8) : '';
+  };
+  $('aCode').oninput = (e) => {
+    const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    e.target.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v;
+  };
+  $('aSerial').focus();
+  if (!await p) return;
+  toast('Module ajouté : son décodage lui est envoyé');
+  await refresh();
+  if (newId) selectDevice(newId);
+}
+
+async function changeVehicle(d) {
+  const cat = await loadCatalog();
+  if (!cat.length) return toast('Aucun véhicule compatible dans le catalogue');
+  let pick = () => null;
+  const p = formDialog(`<h3 id="dlgT">Véhicule du module</h3>
+    <p>Le décodage du modèle choisi est envoyé au boîtier à son prochain contact.</p>
+    ${vehicleFields()}`,
+  'Enregistrer', async () => {
+    const m = pick();
+    if (!m) return 'Choisis le véhicule';
+    const { error } = await db.rpc('set_vehicle', { p_device: d.id, p_model: m.id });
+    return error ? error.message : true;
+  });
+  pick = wireVehicle(cat, { make: d.vehicle_make, model: d.vehicle_model, year: d.vehicle_year });
+  if (!await p) return;
+  toast('Véhicule changé, appliqué au prochain contact');
+  refresh();
 }
 
 // ---------- Mise a jour du boitier a distance ----------
@@ -838,8 +985,8 @@ async function updateFirmware(d) {
   if (!isApp) return 'Ce fichier n’est pas un logiciel de boîtier (prendre firmware.bin)';
   if (buf.length > 1310720) return 'Fichier trop gros pour le boîtier';
   const text = new TextDecoder('latin1').decode(buf);
-  // Le logiciel embarque l'identifiant et la cle du boitier : un autre boitier ne pourrait plus se connecter.
-  if (!text.includes(`{"device_id":"${d.id}","key":"`)) return `Ce logiciel n’a pas été compilé pour ${d.name} (identifiant ${d.id} absent)`;
+  // Logiciel NautiX pour cette carte (l'identite du boitier est en memoire, pas dans le fichier).
+  if (!text.includes('NAUTIX-FW:t-sim7600')) return 'Ce fichier n’est pas un logiciel NautiX pour ce boîtier';
   if (!text.includes('"ota_chunk"')) return 'Ce logiciel ne sait pas se mettre à jour à distance : refusé, il faudrait ensuite le câble USB';
   const ver = hexOf(buf.slice(0xB0, 0xB8));
   if (ver === d.fw_version) return 'Cette version est déjà installée';
@@ -860,6 +1007,17 @@ async function updateFirmware(d) {
 // ---------- Commandes ----------
 async function onAction(d, act, ds) {
   if (act === 'decode') return openDecode(d);
+  if (act === 'vehicle') return changeVehicle(d);
+  if (act === 'release') {
+    const okd = await ask({ title: 'Retirer ce module ?', text: `${d.name} quittera ton compte. Son historique (positions, alertes) sera effacé et ses réglages remis à zéro. Il pourra être relié à un autre compte avec son code.`, ok: 'Retirer le module', danger: true });
+    if (!okd) return;
+    const { error } = await db.rpc('release_device', { p_device: d.id });
+    if (error) return toast(error.message);
+    toast('Module retiré de ton compte');
+    selected = null;
+    view = 'list';
+    return refresh();
+  }
   if (act === 'back') return showList();
   if (act === 'rename') {
     const name = await ask({ title: 'Renommer le module', text: 'Ce nom s’affiche dans la liste, sur la carte et dans les alertes.', input: { type: 'text', label: 'Nom', value: d.name, maxlength: 40 }, ok: 'Enregistrer' });
@@ -1257,6 +1415,7 @@ function start() {
     setInterval(refresh, 15000);
     initMqtt();
   }
+  db.rpc('is_admin').then(({ data }) => { isAdmin = data === true; catalog = null; if (devices.length) renderPanel(); });
   refresh();
 }
 

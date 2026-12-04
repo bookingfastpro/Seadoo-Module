@@ -4,3 +4,4 @@ dashboard/config.js
 __pycache__/
 *.pyc
 .DS_Store
+tools/etiquettes/

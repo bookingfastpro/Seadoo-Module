@@ -130,7 +130,7 @@ static void handleData() {
   uint32_t now = millis();
   String s;
   s.reserve(160 + idCount * 90);
-  s += "{\"dev\":\"" DEVICE_ID "\",\"ap\":\"";
+  s += "{\"dev\":\"" + devId + "\",\"ap\":\"";
   s += apName;
   s += "\",\"ms\":";
   s += now;
