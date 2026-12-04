@@ -34,6 +34,9 @@
 #if SNIFFER_WEB
 #include "sniffer_web.h"
 #endif
+#ifndef SNIFFER_SERIAL_FRAMES
+#define SNIFFER_SERIAL_FRAMES 0  // 1 = recopier chaque trame sur le port serie (bus lent seulement)
+#endif
 #ifndef SNIFFER_HEARTBEAT_S
 #define SNIFFER_HEARTBEAT_S 60  // mode sniffer : signe de vie au serveur (et lecture du mode voulu)
 #endif
@@ -115,9 +118,128 @@ static bool canStart() {
   return twai_start() == ESP_OK;
 }
 
+// ---------- Signaux CAN : profil compile, remplacable a distance ----------
+// Au demarrage : profil du modele (profiles/*.h). Le tableau de bord (assistant de
+// decodage) peut envoyer un nouveau decodage : il est applique sans reflasher et
+// garde en memoire (NVS). sigVer = version appliquee, renvoyee au serveur.
+static CanSignal sigs[CAN_SIGNAL_COUNT];
+static int32_t sigVer = 0;
+static portMUX_TYPE sigMux = portMUX_INITIALIZER_UNLOCKED;
+
+// JSON : [{"n":"rpm","id":258,"s":2,"l":2,"be":true,"k":0.25,"o":0}, ...]
+// Un signal absent garde la valeur du profil compile ; id 0 = desactive.
+static bool applySignalsJson(const String &json, bool save) {
+  JsonDocument d;
+  if (deserializeJson(d, json) || !d.is<JsonArray>()) return false;
+  CanSignal next[CAN_SIGNAL_COUNT];
+  for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) next[i] = CAN_SIGNALS[i];
+  for (JsonObject o : d.as<JsonArray>()) {
+    const char *n = o["n"] | "";
+    for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) {
+      if (strcmp(n, CAN_SIGNALS[i].name) != 0) continue;
+      uint8_t s = o["s"] | 0, l = o["l"] | 1;
+      if (s > 7 || (l != 1 && l != 2) || s + l > 8) break;
+      next[i].id = o["id"] | 0;
+      next[i].startByte = s;
+      next[i].lenBytes = l;
+      next[i].bigEndian = o["be"] | true;
+      next[i].scale = o["k"] | 1.0f;
+      next[i].offset = o["o"] | 0.0f;
+    }
+  }
+  portENTER_CRITICAL(&sigMux);
+  for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) sigs[i] = next[i];
+  portEXIT_CRITICAL(&sigMux);
+  if (save) prefs.putString("signals", json);
+  return true;
+}
+
+static void loadSignals() {
+  for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) sigs[i] = CAN_SIGNALS[i];
+  sigVer = prefs.getInt("sig_ver", 0);
+  String saved = prefs.getString("signals", "");
+  if (saved.length() && applySignalsJson(saved, false))
+    Serial.printf("Decodage CAN : version %ld (recu du tableau de bord)\n", (long)sigVer);
+}
+
+// Reponse serveur : {"signals":[...],"sig_ver":N} quand un nouveau decodage existe.
+static void applySignalsFromServer(JsonDocument &r) {
+  if (!r["signals"].is<JsonArray>()) return;
+  int32_t v = r["sig_ver"] | 0;
+  if (v == sigVer) return;
+  String json;
+  serializeJson(r["signals"], json);
+  if (!applySignalsJson(json, true)) return;
+  sigVer = v;
+  prefs.putInt("sig_ver", v);
+  Serial.printf("# Nouveau decodage CAN applique (version %ld)\n", (long)v);
+}
+
+// ---------- Capture par etape (assistant de decodage, mode sniffer) ----------
+// Pendant une etape (ex. "ralenti"), on resume chaque identifiant CAN : nombre de
+// trames, min / max / moyenne de chaque octet, moyenne des valeurs 16 bits
+// (gros- et petit-boutiste). Quelques Ko au lieu de plusieurs Mo de trames brutes.
+#define CAP_MAX_IDS 96
+struct CapId {
+  uint32_t id, n;
+  uint8_t dlc, mn[8], mx[8];
+  uint32_t sum[8];
+  uint64_t sbe[7], sle[7];
+};
+static CapId capIds[CAP_MAX_IDS];
+static volatile int capCount = 0;
+static volatile bool capRecording = false;
+static volatile uint32_t capFrames = 0, capOverflow = 0, capStartMs = 0;
+static portMUX_TYPE capMux = portMUX_INITIALIZER_UNLOCKED;
+
+static void capReset() {
+  portENTER_CRITICAL(&capMux);
+  capCount = 0;
+  capFrames = 0;
+  capOverflow = 0;
+  capStartMs = millis();
+  portEXIT_CRITICAL(&capMux);
+}
+
+static void capAdd(const twai_message_t &m) {
+  portENTER_CRITICAL(&capMux);
+  CapId *c = nullptr;
+  for (int i = 0; i < capCount; i++)
+    if (capIds[i].id == m.identifier) { c = &capIds[i]; break; }
+  if (!c && capCount < CAP_MAX_IDS) {
+    c = &capIds[capCount++];
+    memset(c, 0, sizeof(*c));
+    c->id = m.identifier;
+    memset(c->mn, 0xFF, 8);
+  }
+  if (c) {
+    uint8_t dlc = m.data_length_code > 8 ? 8 : m.data_length_code;
+    if (dlc > c->dlc) c->dlc = dlc;
+    c->n++;
+    for (int b = 0; b < dlc; b++) {
+      uint8_t v = m.data[b];
+      if (v < c->mn[b]) c->mn[b] = v;
+      if (v > c->mx[b]) c->mx[b] = v;
+      c->sum[b] += v;
+      if (b < dlc - 1) {
+        c->sbe[b] += ((uint32_t)v << 8) | m.data[b + 1];
+        c->sle[b] += ((uint32_t)m.data[b + 1] << 8) | v;
+      }
+    }
+    capFrames++;
+  } else {
+    capOverflow++;
+  }
+  portEXIT_CRITICAL(&capMux);
+}
+
 static void decodeFrame(const twai_message_t &m) {
+  portENTER_CRITICAL(&sigMux);
+  CanSignal local[CAN_SIGNAL_COUNT];
+  for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) local[i] = sigs[i];
+  portEXIT_CRITICAL(&sigMux);
   for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) {
-    const CanSignal &s = CAN_SIGNALS[i];
+    const CanSignal &s = local[i];
     if (s.id == 0 || s.id != m.identifier) continue;
     if (s.startByte + s.lenBytes > m.data_length_code) continue;
     uint32_t raw = m.data[s.startByte];
@@ -140,6 +262,7 @@ static int pollCan(File *log = nullptr) {
     lastCanMs = millis() | 1;
     if (m.rtr) continue;
     decodeFrame(m);
+    if (capRecording) capAdd(m);
 #if SNIFFER_WEB
     if (snifferMode) snifweb::onFrame(m);
 #endif
@@ -149,7 +272,12 @@ static int pollCan(File *log = nullptr) {
                          (unsigned long)m.identifier, m.extd ? 1 : 0, m.data_length_code);
       for (int i = 0; i < m.data_length_code && i < 8; i++)
         len += snprintf(line + len, sizeof(line) - len, ",%02X", m.data[i]);
+#if SNIFFER_SERIAL_FRAMES
+      // A 115200 bauds le port serie ne passe que ~250 lignes/s : sur un vrai bus
+      // (plusieurs centaines de trames/s) il bloquerait la boucle et ferait perdre
+      // des trames. Desactive par defaut, la carte SD garde tout.
       Serial.println(line);
+#endif
       if (*log) log->println(line);
     }
   }
@@ -169,7 +297,7 @@ static bool signalFresh(size_t i, float &out) {
 
 static bool engineRunning() {
   for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) {
-    if (strcmp(CAN_SIGNALS[i].name, "rpm") == 0 && CAN_SIGNALS[i].id != 0) {
+    if (strcmp(sigs[i].name, "rpm") == 0 && sigs[i].id != 0) {
       float rpm;
       return signalFresh(i, rpm) && rpm > 300;
     }
@@ -702,6 +830,7 @@ static void handleServerResponse(const String &response) {
   }
   prefs.putBool("inhibit_w", inhibitWanted);
   applyInhibit();
+  applySignalsFromServer(doc);
   applyModeFromServer(doc["mode"] | "");
 }
 
@@ -806,13 +935,14 @@ static void buildReportBody(String &body, bool fix, float lat, float lon, float 
   doc["can_alive"] = canAlive();
   doc["inhibit_active"] = inhibitActive;
   doc["rssi"] = modem.getSignalQuality();
+  doc["sig_ver"] = sigVer;
   addStatus(doc);
   addCellLocation(doc, fix);
   float vbat = readBatteryVolts();
   if (vbat >= 0) doc["batt_v"] = vbat;
   for (size_t i = 0; i < CAN_SIGNAL_COUNT; i++) {
     float v;
-    if (CAN_SIGNALS[i].id != 0 && signalFresh(i, v)) doc[CAN_SIGNALS[i].name] = v;
+    if (sigs[i].id != 0 && signalFresh(i, v)) doc[sigs[i].name] = v;
   }
   serializeJson(doc, body);
 }
@@ -922,6 +1052,69 @@ static void goToSleep() {
 static volatile bool snifFix = false;
 static volatile float snifLat = 0, snifLon = 0;
 
+static String capStep;                       // etape en cours ("" = aucune)
+static uint32_t heartbeatS = SNIFFER_HEARTBEAT_S;   // 5 s pendant l'assistant de decodage
+
+// Envoie le resume de l'etape terminee. Format compact, un tableau par identifiant :
+//   [id, trames, dlc, [min x8], [max x8], [moyenne x8], [moy. 16 bits BE x7], [LE x7]]
+static bool sendCaptureResult(const String &step) {
+  static CapId snap[CAP_MAX_IDS];
+  portENTER_CRITICAL(&capMux);
+  int n = capCount;
+  memcpy(snap, capIds, sizeof(CapId) * n);
+  uint32_t frames = capFrames, overflow = capOverflow, dur = millis() - capStartMs;
+  portEXIT_CRITICAL(&capMux);
+
+  String body;
+  body.reserve(512 + n * 260);
+  body += "{\"device_id\":\"" DEVICE_ID "\",\"key\":\"" DEVICE_KEY "\",\"mode\":\"sniffer\",\"capture_result\":{\"step\":\"";
+  body += step;
+  body += "\",\"dur_ms\":" + String(dur) + ",\"frames\":" + String(frames) + ",\"overflow\":" + String(overflow) + ",\"ids\":[";
+  for (int i = 0; i < n; i++) {
+    const CapId &c = snap[i];
+    if (i) body += ',';
+    body += '[' + String(c.id) + ',' + String(c.n) + ',' + String(c.dlc) + ",[";
+    for (int b = 0; b < 8; b++) { if (b) body += ','; body += String(b < c.dlc ? c.mn[b] : 0); }
+    body += "],[";
+    for (int b = 0; b < 8; b++) { if (b) body += ','; body += String(b < c.dlc ? c.mx[b] : 0); }
+    body += "],[";
+    for (int b = 0; b < 8; b++) { if (b) body += ','; body += String(c.n && b < c.dlc ? (double)c.sum[b] / c.n : 0.0, 2); }
+    body += "],[";
+    for (int b = 0; b < 7; b++) { if (b) body += ','; body += String(c.n && b + 1 < c.dlc ? (double)c.sbe[b] / c.n : 0.0, 1); }
+    body += "],[";
+    for (int b = 0; b < 7; b++) { if (b) body += ','; body += String(c.n && b + 1 < c.dlc ? (double)c.sle[b] / c.n : 0.0, 1); }
+    body += "]]";
+  }
+  body += "]}}";
+  String response;
+  int status = 0;
+  bool ok = httpsPost(body, response, status) && status == 200;
+  Serial.printf("# Resume de l'etape envoye : %s (HTTP %d, %d identifiants, %lu trames, %u octets)\n",
+                ok ? "OK" : "ECHEC", status, n, (unsigned long)frames, body.length());
+  return ok;
+}
+
+// Consigne de capture dans la reponse serveur : {"capture":{"step":"<uuid>","rec":true|false}}
+static void handleCapture(JsonDocument &r) {
+  uint32_t poll = r["poll_s"] | 0;
+  if (poll >= 3 && poll <= 600) heartbeatS = poll;
+  const char *step = r["capture"]["step"] | "";
+  bool rec = r["capture"]["rec"] | false;
+  if (step[0] && rec && capStep != step) {
+    capReset();
+    capStep = step;
+    capRecording = true;
+    Serial.printf("# Capture : debut de l'etape %s\n", step);
+  } else if (step[0] && !rec && capStep == step) {
+    capRecording = false;
+    Serial.printf("# Capture : fin de l'etape %s, envoi du resume\n", step);
+    if (sendCaptureResult(capStep)) capStep = "";
+  } else if (!step[0] && capRecording) {
+    capRecording = false;            // etape annulee depuis le tableau de bord
+    capStep = "";
+  }
+}
+
 static void snifferHeartbeat() {
   if (!modemConnect()) return;
   JsonDocument doc;
@@ -935,6 +1128,12 @@ static void snifferHeartbeat() {
   }
   doc["can_alive"] = canAlive();
   doc["rssi"] = modem.getSignalQuality();
+  doc["sig_ver"] = sigVer;
+  if (capStep.length()) {
+    doc["capture"]["step"] = capStep;
+    doc["capture"]["frames"] = (uint32_t)capFrames;
+    doc["capture"]["ids"] = (int)capCount;
+  }
   addStatus(doc);
   addCellLocation(doc, snifFix);
   String body, response;
@@ -944,7 +1143,10 @@ static void snifferHeartbeat() {
   Serial.printf("# Signe de vie serveur : %s (HTTP %d)\n", ok ? "OK" : "ECHEC", status);
   if (!ok) return;
   JsonDocument r;
-  if (!deserializeJson(r, response)) applyModeFromServer(r["mode"] | "");
+  if (deserializeJson(r, response)) return;
+  applySignalsFromServer(r);
+  handleCapture(r);
+  applyModeFromServer(r["mode"] | "");
 }
 
 static void snifferNetTask(void *) {
@@ -982,7 +1184,7 @@ static void snifferNetTask(void *) {
 #endif
       }
     }
-    if (modemReady && (lastBeat == 0 || now - lastBeat > (uint32_t)SNIFFER_HEARTBEAT_S * 1000UL)) {
+    if (modemReady && (lastBeat == 0 || now - lastBeat > heartbeatS * 1000UL)) {
       lastBeat = now;
       snifferHeartbeat();
     }
@@ -1008,6 +1210,7 @@ void setup() {
   activeIntervalS = prefs.getUInt("active_s", ACTIVE_INTERVAL_S);
   parkedIntervalS = prefs.getUInt("parked_s", PARKED_INTERVAL_S);
   relayWrite(prefs.getBool("inhibit", false));
+  loadSignals();
   snifferMode = prefs.getBool("sniffer", SNIFFER_MODE);
   Serial.printf("Mode : %s\n", snifferMode ? "sniffer" : "suivi");
 

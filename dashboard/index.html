@@ -26,6 +26,7 @@
   .pill.on { background: var(--ok); color: #04210f; } .pill.bad { background: var(--bad); } .pill.sniff { background: var(--warn); color: #2a1a00; }
   button, input { font: inherit; border-radius: 8px; border: 1px solid var(--line); padding: 8px 12px; background: #0e1a24; color: var(--text); }
   button { cursor: pointer; background: var(--accent); border-color: var(--accent); color: #032329; font-weight: 600; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
   button.ghost { background: transparent; color: var(--text); border-color: var(--line); font-weight: 400; }
   button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -34,6 +35,19 @@
   .st b { font-size: 12px; font-weight: 500; color: var(--muted); }
   .st small { grid-column: 3; color: var(--muted); font-size: 12px; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); align-self: center; }
+  .modal { position: fixed; inset: 0; background: rgba(4, 12, 18, .78); z-index: 2000; overflow-y: auto; padding: 24px 12px; }
+  .modal-box { max-width: 760px; margin: 0 auto; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .modal-box h2 { margin: 0; font-size: 18px; }
+  .modal-box h3 { margin: 18px 0 8px; font-size: 15px; }
+  .step { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: var(--panel); }
+  .step.rec { border-color: var(--warn); } .step.done { border-color: #2c5a45; }
+  .step-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .step-head b { font-weight: 600; }
+  .step input { width: 110px; padding: 6px 8px; }
+  .step .row { margin-top: 8px; align-items: center; }
+  .cand { border-top: 1px solid var(--line); padding: 8px 0; display: grid; gap: 4px; }
+  .cand code { font-size: 12px; color: var(--muted); }
+  .notice { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); margin: 8px 0; font-size: 14px; }
   .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 15px; margin-right: 4px; vertical-align: -2px; }
   .bars i { width: 4px; border-radius: 1px; background: var(--line); }
   .bars i.on { background: var(--text); }
@@ -66,10 +80,13 @@
   <div id="map"></div>
 </main>
 
+<div id="decode" class="modal" hidden><div class="modal-box" id="decodeBox"></div></div>
+
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.3.3/mqtt.min.js"></script>
 <script src="config.js"></script>
+<script src="decode.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const cfg = window.SEADOO_CONFIG;
@@ -184,6 +201,7 @@ async function refresh() {
       <div class="muted">${ago(d.last_seen)}${d.outside_geofence ? ' · <span class="err">hors zone</span>' : ''}</div>
       <div class="row" style="margin-top:8px;align-items:center">
         <button data-act="mode" class="ghost">${d.mode === 'sniffer' ? 'Passer en suivi' : 'Passer en sniffer'}</button>
+        <button data-act="decode" class="ghost">Décoder le bus CAN</button>
         ${modePending ? `<span class="muted">→ ${d.mode === 'sniffer' ? 'sniffer' : 'suivi'} au prochain contact${d.current_mode === 'tracker' ? ' (jusqu’à 30 min à l’arrêt)' : ' (~1 min)'}</span>` : ''}
       </div>
       ${statusBlock(d, t, lastFix[d.id])}
@@ -263,6 +281,7 @@ async function drawSelected() {
 }
 
 async function onCard(d, act) {
+  if (act === 'decode') return openDecode(d);
   if (act === 'mode') {
     const next = d.mode === 'sniffer' ? 'tracker' : 'sniffer';
     const msg = next === 'sniffer'
@@ -298,6 +317,194 @@ async function onCard(d, act) {
   }
   await publishCmd(d.id);   // le boîtier reçoit la consigne tout de suite
   refresh();
+}
+
+// ---------- Assistant de décodage du bus CAN ----------
+// Le boîtier (en mode sniffer) résume les trames de chaque étape et l'envoie ;
+// decode.js compare les étapes et propose le décodage, envoyé au boîtier d'un clic.
+const DX = window.SeadooDecode;
+let dec = null;   // { id, name, timer, refs: {step_key: valeur saisie}, choice: {kind: index} }
+
+async function openDecode(d) {
+  dec = { id: d.id, name: d.name, timer: null, refs: {}, choice: {}, busy: false };
+  $('decode').hidden = false;
+  $('decodeBox').innerHTML = '<p class="muted">Chargement…</p>';
+  await db.from('devices').update({ decode_active: true }).eq('id', d.id);   // contact toutes les 5 s
+  await renderDecode();
+  dec.timer = setInterval(() => { if (dec && !dec.busy) renderDecode(); }, 2000);
+}
+
+async function closeDecode() {
+  if (!dec) return;
+  clearInterval(dec.timer);
+  const id = dec.id;
+  dec = null;
+  $('decode').hidden = true;
+  await db.from('devices').update({ decode_active: false }).eq('id', id);
+  refresh();
+}
+
+function chrono(fromTs) {
+  const s = Math.max(0, Math.round((Date.now() - new Date(fromTs)) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+async function renderDecode() {
+  if (!dec) return;
+  const id = dec.id;
+  const [dv, rs, tl] = await Promise.all([
+    db.from('devices').select('id,name,mode,current_mode,last_seen,signals,signals_ver,signals_applied_ver').eq('id', id).maybeSingle(),
+    db.from('decode_steps').select('*').eq('device_id', id).order('created_at', { ascending: true }),
+    db.from('telemetry').select('ts,can_alive,can_frames,can_errors').eq('device_id', id).order('ts', { ascending: false }).limit(1),
+  ]);
+  if (!dec || dec.id !== id) return;
+  if (dv.error || rs.error) { $('decodeBox').innerHTML = `<p class="err">${esc((dv.error || rs.error).message)}</p><button class="ghost" data-dx="close">Fermer</button>`; bindDecode([]); return; }
+  const d = dv.data, rows = rs.data || [], t = tl.data?.[0] || {};
+  const latest = {};
+  for (const r of rows) latest[r.step_key] = r;            // dernière tentative de chaque étape
+  const active = rows.find((r) => r.state === 'recording' || r.state === 'stopping');
+  const sniff = d.current_mode === 'sniffer';
+  const contactS = d.last_seen ? (Date.now() - new Date(d.last_seen)) / 1000 : Infinity;
+
+  // Garder la saisie en cours et le focus pendant le rafraîchissement.
+  const focused = document.activeElement && document.activeElement.id;
+  const caret = focused ? document.activeElement.selectionStart : null;
+
+  let notice = '';
+  if (!sniff) notice = `<div class="notice">Le boîtier est en mode <b>suivi</b> : l'assistant a besoin du mode <b>sniffer</b>.
+      ${d.mode === 'sniffer' ? 'Changement demandé, en attente du boîtier (jusqu’à 30 min s’il est en veille, redémarre-le pour aller plus vite).' : '<button data-dx="sniffer">Passer en sniffer</button>'}</div>`;
+  else if (contactS > 30) notice = `<div class="notice">Pas de contact du boîtier depuis ${ago(d.last_seen)} : vérifie qu'il est alimenté et qu'il capte la 4G.</div>`;
+  else if (!t.can_frames) notice = `<div class="notice">Le boîtier ne voit encore <b>aucune trame CAN</b>. Vérifie le branchement sur la prise diagnostic et réveille le jet-ski (bouton Start).${t.can_errors ? ` ${t.can_errors} erreurs de bus : CAN-H / CAN-L inversés ou mauvais débit.` : ''}</div>`;
+
+  const stepsHtml = DX.STEPS.map((tpl, i) => {
+    const r = latest[tpl.key];
+    const state = r ? r.state : 'none';
+    const refVal = dec.refs[tpl.key] ?? (r && r.ref_value != null ? r.ref_value : '');
+    const unit = tpl.ref ? DX.SIGNALS[tpl.ref]?.unit || '' : '';
+    const refInput = tpl.ref ? `<label class="muted">Valeur au compteur : <input id="ref-${tpl.key}" type="number" step="any" inputmode="decimal" placeholder="${tpl.placeholder || ''}" value="${esc(refVal)}"> ${unit}</label>` : '';
+    let status = '<span class="pill">à faire</span>', actions = '';
+    if (state === 'recording') {
+      status = `<span class="pill sniff">enregistrement ${chrono(r.started_at)}</span>`;
+      actions = `<button data-dx="stop" data-row="${r.id}">Terminer</button><button class="ghost" data-dx="cancel" data-row="${r.id}">Annuler</button>
+        <span class="muted">${r.frames != null ? r.frames.toLocaleString('fr-FR') + ' trames' : 'en attente du boîtier…'} · conseillé : ${tpl.secs} s</span>`;
+    } else if (state === 'stopping') {
+      status = '<span class="pill sniff">envoi du résumé…</span>';
+      actions = `<span class="muted">Le boîtier envoie le résumé (quelques secondes).</span><button class="ghost" data-dx="cancel" data-row="${r.id}">Annuler</button>`;
+    } else if (state === 'done') {
+      const n = r.summary?.ids?.length || 0;
+      status = `<span class="pill on">terminé</span>`;
+      actions = `<span class="muted">${(r.frames || 0).toLocaleString('fr-FR')} trames · ${n} messages${r.summary?.overflow ? ' · ⚠ trop de messages différents, certains ignorés' : ''}${!r.frames ? ' · ⚠ aucune trame' : ''}</span>
+        <button class="ghost" data-dx="start" data-key="${tpl.key}" ${active || !sniff ? 'disabled' : ''}>Refaire</button>`;
+    } else {
+      actions = `<button data-dx="start" data-key="${tpl.key}" ${active || !sniff ? 'disabled' : ''}>Démarrer</button>`;
+    }
+    return `<div class="step ${state === 'recording' || state === 'stopping' ? 'rec' : state === 'done' ? 'done' : ''}">
+      <div class="step-head"><b>${i + 1}. ${esc(tpl.label)}</b>${status}</div>
+      <div class="muted" style="margin-top:4px">${esc(tpl.help)}</div>
+      <div class="row">${refInput}${actions}</div></div>`;
+  }).join('');
+
+  // Analyse : seulement avec les étapes terminées et les valeurs saisies.
+  const done = rows.filter((r) => r.state === 'done').map((r) => ({ ...r, ref_value: dec.refs[r.step_key] !== undefined && latest[r.step_key] === r ? dec.refs[r.step_key] : r.ref_value }));
+  const applied = Array.isArray(d.signals) ? d.signals : [];
+  const results = Object.keys(DX.SIGNALS).map((kind) => {
+    const meta = DX.SIGNALS[kind];
+    const res = DX.analyze(done, kind, 3);
+    const cur = applied.find((s) => s.n === kind);
+    const curTxt = cur ? `<div class="muted">Envoyé au boîtier : ${esc(DX.describe(cur))} — ${d.signals_applied_ver === d.signals_ver ? '<span style="color:var(--ok)">appliqué</span>' : 'en attente du boîtier'}</div>` : '';
+    if (!res.candidates.length) return `<div class="cand"><b>${meta.label}</b><span class="muted">${res.points ? 'Aucun champ ne correspond pour l’instant.' : 'Pas encore d’étape terminée avec cette valeur.'} ${res.need || ''}</span>${curTxt}</div>`;
+    const sel = dec.choice[kind] ?? 0;
+    const list = res.candidates.map((c, i) => {
+      const check = c.xs.map((x, j) => `${esc(c.labels[j])} : ${c.ys[j]} → ${Math.round((x * c.k + c.o) * 10) / 10}`).join(' · ');
+      return `<label style="display:block;margin:4px 0"><input type="radio" name="c-${kind}" data-dx="choose" data-kind="${kind}" data-i="${i}" ${i === sel ? 'checked' : ''}>
+        ${esc(DX.describe(c))} <span class="muted">(écart ${(c.err * 100).toFixed(1)} %)</span><br><span class="muted" style="font-size:12px">${check}</span></label>`;
+    }).join('');
+    dec.results = dec.results || {};
+    dec.results[kind] = res.candidates;
+    return `<div class="cand"><b>${meta.label}</b>${res.need ? `<span class="muted">${res.need}</span>` : ''}${list}
+      <div class="row"><button data-dx="apply" data-kind="${kind}">Envoyer au boîtier</button></div>${curTxt}
+      <code>${esc(DX.profileLine(kind, res.candidates[sel] || res.candidates[0]))}</code></div>`;
+  }).join('');
+
+  $('decodeBox').innerHTML = `
+    <div class="step-head"><h2>Décodage du bus CAN — ${esc(d.name)}</h2><button class="ghost" data-dx="close">Fermer</button></div>
+    <p class="muted">Fais les étapes dans l'ordre : pour chacune, mets le jet-ski dans la situation demandée, clique <b>Démarrer</b>, attends le temps conseillé en restant stable, puis <b>Terminer</b>. Note la valeur affichée au compteur. Le boîtier enregistre aussi toutes les trames sur sa carte SD.</p>
+    <p class="muted">Boîtier : ${sniff ? 'sniffer' : 'suivi'} · dernier contact ${ago(d.last_seen)} · ${t.can_frames != null ? (t.can_frames || 0).toLocaleString('fr-FR') + ' trames CAN vues' : 'bus CAN inconnu'}</p>
+    ${notice}
+    <h3>Étapes</h3>${stepsHtml}
+    <h3>Résultat de l'analyse</h3>
+    <p class="muted">Calculé automatiquement à partir des étapes terminées. Choisis le meilleur candidat (en haut) et envoie-le : le boîtier l'applique sans reflasher, et les valeurs apparaissent sur sa carte.</p>
+    ${results}
+    <div class="row" style="margin-top:14px"><button class="ghost danger" data-dx="reset">Effacer toutes les étapes</button></div>`;
+
+  bindDecode(rows);
+  if (focused && $(focused)) { $(focused).focus(); try { $(focused).setSelectionRange(caret, caret); } catch (e) {} }
+}
+
+function bindDecode(rows) {
+  for (const inp of $('decodeBox').querySelectorAll('input[id^="ref-"]')) {
+    inp.oninput = () => { if (dec) dec.refs[inp.id.slice(4)] = inp.value === '' ? '' : Number(inp.value); };
+    inp.onchange = async () => {   // valeur corrigée après coup : on la garde sur l'étape terminée
+      const key = inp.id.slice(4);
+      const r = [...rows].reverse().find((x) => x.step_key === key);
+      if (r && r.state !== 'recording') await db.from('decode_steps').update({ ref_value: inp.value === '' ? null : Number(inp.value) }).eq('id', r.id);
+    };
+  }
+  for (const el of $('decodeBox').querySelectorAll('[data-dx]')) {
+    el.onclick = (e) => onDecode(el.dataset, e);
+  }
+}
+
+async function onDecode(ds, e) {
+  if (!dec) return;
+  const act = ds.dx;
+  if (act === 'choose') { dec.choice[ds.kind] = Number(ds.i); return renderDecode(); }
+  if (act === 'close') return closeDecode();
+  dec.busy = true;
+  try {
+    if (act === 'sniffer') {
+      await db.from('devices').update({ mode: 'sniffer' }).eq('id', dec.id);
+    } else if (act === 'start') {
+      const tpl = DX.STEPS.find((s) => s.key === ds.key);
+      const v = dec.refs[tpl.key];
+      const { error } = await db.from('decode_steps').insert({
+        device_id: dec.id, step_key: tpl.key, label: tpl.label, ref_kind: tpl.ref,
+        ref_value: v === '' || v === undefined ? null : v, state: 'recording', started_at: new Date().toISOString(),
+      });
+      if (error) alert(error.message);
+    } else if (act === 'stop') {
+      const key = rows_key(ds.row);
+      const v = key ? dec.refs[key] : undefined;
+      const upd = { state: 'stopping' };
+      if (v !== undefined && v !== '') upd.ref_value = v;
+      await db.from('decode_steps').update(upd).eq('id', ds.row);
+    } else if (act === 'cancel') {
+      await db.from('decode_steps').delete().eq('id', ds.row);
+    } else if (act === 'apply') {
+      const c = (dec.results?.[ds.kind] || [])[dec.choice[ds.kind] ?? 0];
+      if (!c) return;
+      const { data: d } = await db.from('devices').select('signals,signals_ver').eq('id', dec.id).maybeSingle();
+      const list = (Array.isArray(d?.signals) ? d.signals : []).filter((s) => s.n !== ds.kind);
+      list.push(DX.toSignal(ds.kind, c));
+      const { error } = await db.from('devices').update({ signals: list, signals_ver: (d?.signals_ver || 0) + 1 }).eq('id', dec.id);
+      if (error) alert(error.message);
+    } else if (act === 'reset') {
+      if (!confirm('Effacer toutes les étapes enregistrées pour ce boîtier ?\nLe décodage déjà envoyé au boîtier est conservé.')) return;
+      await db.from('decode_steps').delete().eq('device_id', dec.id);
+      dec.refs = {};
+    }
+  } finally {
+    if (dec) dec.busy = false;
+  }
+  renderDecode();
+}
+
+// Retrouve l'étape (step_key) d'une ligne affichée, pour reprendre la valeur saisie.
+function rows_key(rowId) {
+  const btn = $('decodeBox').querySelector(`[data-row="${rowId}"]`);
+  const step = btn && btn.closest('.step');
+  const inp = step && step.querySelector('input[id^="ref-"]');
+  return inp ? inp.id.slice(4) : null;
 }
 
 // Déplace un marqueur en direct dès qu'un point MQTT arrive (sans attendre le refresh).

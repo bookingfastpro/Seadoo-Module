@@ -7,7 +7,7 @@ COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY docker/40-seadoo-config.sh /docker-entrypoint.d/40-seadoo-config.sh
 RUN chmod +x /docker-entrypoint.d/40-seadoo-config.sh
 
-COPY index.html /usr/share/nginx/html/index.html
+COPY index.html decode.js /usr/share/nginx/html/
 
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=3s CMD wget -q -O /dev/null http://127.0.0.1/healthz || exit 1

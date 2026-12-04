@@ -4,6 +4,33 @@ BRP ne publie pas le contenu de son bus CAN. On le relève donc soi-même, en
 écoute passive, sur chaque jet-ski (le GTX 2023 et le GTX 2026 peuvent différer,
 notamment si le tableau de bord a changé).
 
+## 2.0 Méthode automatique : l'assistant du tableau de bord
+
+C'est la méthode conseillée ; les sections 2.2 à 2.5 décrivent la méthode
+manuelle (fichiers de la carte SD), qui reste possible.
+
+1. Brancher le boîtier sur la prise diagnostic (section 2.1 : **vérifier au
+   multimètre avant**).
+2. Tableau de bord → carte du jet-ski → **Décoder le bus CAN**. Si le boîtier
+   est en mode suivi, l'assistant propose de passer en sniffer.
+3. Suivre les étapes dans l'ordre : mettre le jet-ski dans la situation
+   demandée (moteur coupé, ralenti, 3000 tr/min, 15 / 35 / 55 km/h, carburant,
+   heures moteur), **Démarrer**, rester stable le temps conseillé, **Terminer**,
+   et saisir la valeur lue au compteur.
+4. Pendant une étape, le boîtier résume les trames (pour chaque identifiant :
+   min / max / moyenne de chaque octet et des valeurs 16 bits) et envoie ce
+   résumé, quelques Ko, en 4G. Toutes les trames brutes restent sur la carte SD.
+5. La partie **Résultat de l'analyse** compare les étapes et propose, pour
+   chaque valeur, le champ qui colle (identifiant, octets, échelle) avec la
+   vérification étape par étape. **Envoyer au boîtier** l'applique à distance,
+   sans reflasher ; les valeurs s'affichent ensuite sur la carte du jet-ski.
+6. Pour garder le résultat dans le code, copier la ligne affichée sous chaque
+   résultat dans `firmware/include/profiles/<modèle>.h`.
+
+Conseils : au moins 3 valeurs différentes pour le régime et la vitesse (moteur
+coupé compris) ; refaire l'étape carburant après un plein pour lever le doute.
+Moteur **uniquement sur l'eau ou avec le refroidissement branché**.
+
 ## 2.1 Trouver CAN-H, CAN-L, masse et 12 V
 
 La prise diagnostic est un connecteur Deutsch 6 voies, en général près du

@@ -79,6 +79,18 @@ Deno.serve(async (req) => {
     return new Response("unauthorized", { status: 401 });
   }
 
+  // Assistant de decodage : resume d'une etape terminee (pas un point de suivi).
+  const cr = p.capture_result as Record<string, unknown> | undefined;
+  if (cr && typeof cr === "object" && typeof cr.step === "string") {
+    await supabase.from("decode_steps").update({
+      state: "done",
+      ended_at: new Date().toISOString(),
+      frames: num(cr.frames),
+      summary: { dur_ms: num(cr.dur_ms), frames: num(cr.frames), overflow: num(cr.overflow), ids: Array.isArray(cr.ids) ? cr.ids : [] },
+    }).eq("id", cr.step).eq("device_id", dev.id);
+    return Response.json(await commands(dev));
+  }
+
   const lat = num(p.lat), lon = num(p.lon);
   const fix = p.fix === true && lat !== null && lon !== null;
   // Mode dans lequel le boitier tourne (absent sur les anciens firmwares = suivi).
@@ -150,14 +162,44 @@ Deno.serve(async (req) => {
     update.last_lat = lat;
     update.last_lon = lon;
   }
+  if (typeof p.sig_ver === "number") update.signals_applied_ver = p.sig_ver;
   await supabase.from("devices").update(update).eq("id", dev.id);
 
-  return Response.json({
+  // Progression de l'etape en cours (nombre de trames vues jusqu'ici).
+  const cap = p.capture as Record<string, unknown> | undefined;
+  if (cap && typeof cap.step === "string" && num(cap.frames) !== null) {
+    await supabase.from("decode_steps").update({ frames: num(cap.frames) })
+      .eq("id", cap.step).eq("device_id", dev.id).in("state", ["recording", "stopping"]);
+  }
+
+  return Response.json(await commands(dev, p.sig_ver));
+});
+
+// Consignes renvoyees au boitier a chaque contact.
+async function commands(dev: Record<string, any>, sigVer?: unknown) {
+  const out: Record<string, unknown> = {
     start_inhibit: dev.start_inhibit,
     speed_limit: dev.speed_limit,
     active_interval_s: dev.active_interval_s,
     parked_interval_s: dev.parked_interval_s,
     collision_radius_m: dev.collision_radius_m,
     mode: dev.mode ?? "tracker",
-  });
-});
+  };
+  // Decodage CAN choisi dans le tableau de bord : envoye tant que le boitier n'a
+  // pas confirme cette version.
+  if (dev.signals && dev.signals_ver > 0 && sigVer !== dev.signals_ver) {
+    out.signals = dev.signals;
+    out.sig_ver = dev.signals_ver;
+  }
+  // Assistant de decodage ouvert : contact toutes les 5 s et consigne de capture.
+  if (dev.decode_active) {
+    out.poll_s = 5;
+    const { data: step } = await supabase.from("decode_steps").select("id,state")
+      .eq("device_id", dev.id).in("state", ["recording", "stopping"])
+      .order("started_at", { ascending: false }).limit(1).maybeSingle();
+    out.capture = step ? { step: step.id, rec: step.state === "recording" } : { step: "", rec: false };
+  } else {
+    out.poll_s = 60;
+  }
+  return out;
+}
