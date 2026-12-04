@@ -482,7 +482,7 @@ const cfg = window.SEADOO_CONFIG;
 if (!cfg) document.body.innerHTML = '<p style="padding:24px">Fichier <code>config.js</code> manquant : copier <code>config.example.js</code> et le remplir.</p>';
 const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
-let map, mapCentered = false, markers = {}, collCircles = {}, collRadius = {}, track, zone, selected = null, devices = [], mqttClient = null;
+let map, mapCentered = false, markers = {}, collCircles = {}, collRadius = {}, track, selected = null, devices = [], mqttClient = null;
 let heading = {}, headFrom = {};   // cap de marche (degres) et point de depart de sa mesure
 let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, lastTemp = {}, lastFuel = {}, alertsCache = [];
 let isAdmin = false, catalog = null;
@@ -708,7 +708,6 @@ function renderPanel() {
         <span class="chip ${on.level}"><span class="led"></span>${on.label}</span>
         <span class="chip ${d.last_can_alive ? 'ok' : ''}"><span class="led"></span>Moteur ${d.last_can_alive ? 'allumé' : 'éteint'}</span>
         ${sniff ? '<span class="chip sniff">Sniffer</span>' : ''}
-        ${d.outside_geofence ? '<span class="chip alert">Hors zone</span>' : ''}
         ${owner ? '' : `<span class="chip">Partagé · ${ROLES[role].label}</span>`}
       </div>
       <div class="muted small" style="margin-top:8px">Dernier contact ${liveAgo(d.last_seen)}</div>
@@ -730,7 +729,6 @@ function renderPanel() {
     ${role === 'viewer' ? '' : `<h2 class="sec">Commandes</h2>
     <div class="cmds">
       ${cmd('inhibit', 'Démarrage', (d.start_inhibit ? 'Bloqué' : 'Autorisé') + (inhibitPending ? ' · au prochain contact' : ''), (d.start_inhibit ? 'alert' : 'on') + (inhibitPending ? ' wait' : ''))}
-      ${cmd('zone', 'Zone autorisée', d.geofence_radius_m ? `${fmt(d.geofence_radius_m)} m` : 'Aucune', d.geofence_radius_m ? 'on' : '')}
       ${cmd('collide', 'Anti-collision', `${fmt(d.collision_radius_m)} m`)}
       ${cmd('limit', 'Bridage', d.speed_limit ? 'Activé' : 'Désactivé', d.speed_limit ? 'alert' : '')}
       ${cmd('sleeppick', 'À l’arrêt', SLEEP_MODES[sleepOf(d)].label)}
@@ -894,12 +892,9 @@ function drawMarkers() {
 function fitPad() { return window.innerWidth > 820 ? { paddingTopLeft: [440, 80], paddingBottomRight: [40, 40] } : { paddingTopLeft: [20, 80], paddingBottomRight: [20, 250] }; }
 
 // Pas de trace permanent : seul le trace de la balade choisie (Historique) s'affiche.
-// La zone autorisee du module ouvert est redessinee a chaque fois (c'est leger).
 let trackFor;   // undefined au depart : le premier affichage cadre la flotte
 async function drawSelected() {
   const d = devices.find((x) => x.id === selected);
-  if (zone) zone.remove();
-  zone = null;
   if (view !== 'ride' && track) { track.remove(); track = null; }
   const key = view === 'list' || !d ? null : d.id;
   if (key !== trackFor) {
@@ -907,7 +902,6 @@ async function drawSelected() {
     if (!key) return fitFleet();
   }
   if (!key) return;
-  if (d.geofence_radius_m) zone = L.circle([d.geofence_lat, d.geofence_lon], { radius: d.geofence_radius_m, color: '#0E2A3B', weight: 2, dashArray: '10 8', fill: false }).addTo(map);
   if (d.last_lat != null && !mapCentered && view !== 'ride') {
     map.fitBounds(L.latLng(d.last_lat, d.last_lon).toBounds(1500), { maxZoom: 15, ...fitPad() });
     mapCentered = true;
@@ -1736,18 +1730,6 @@ async function onAction(d, act, ds) {
     }
     await db.from('devices').update({ start_inhibit: !d.start_inhibit }).eq('id', d.id);
     msg = d.start_inhibit ? 'Démarrage autorisé, appliqué au prochain contact' : 'Démarrage bloqué, appliqué au prochain contact';
-  } else if (act === 'zone') {
-    if (d.geofence_radius_m) {
-      if (!await ask({ title: 'Retirer la zone ?', text: 'Il n’y aura plus d’alerte de sortie de zone.', ok: 'Retirer la zone', danger: true })) return;
-      await db.from('devices').update({ geofence_lat: null, geofence_lon: null, geofence_radius_m: null }).eq('id', d.id);
-      msg = 'Zone retirée';
-    } else {
-      if (d.last_lat == null) return toast('Il faut une position GPS pour créer une zone.');
-      const r = await ask({ title: 'Créer une zone', text: 'Centrée sur la position actuelle. Une alerte est envoyée quand le jet-ski en sort.', input: { label: 'Rayon (mètres)', value: 500, min: 50 }, ok: 'Créer la zone' });
-      if (!r || r < 50) return;
-      await db.from('devices').update({ geofence_lat: d.last_lat, geofence_lon: d.last_lon, geofence_radius_m: Math.round(r) }).eq('id', d.id);
-      msg = `Zone de ${fmt(r)} m créée`;
-    }
   } else if (act === 'sleep') {
     const m = ds.sleep;
     if (m === sleepOf(d)) return;
@@ -2117,7 +2099,7 @@ function refreshNow() {
 }
 
 // Fiche d'un module relue apres un contact (dernier contact, mode, position…).
-const DEV_COLS = 'id,owner_id,name,serial,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m';
+const DEV_COLS = 'id,owner_id,name,serial,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,collision_radius_m';
 async function reloadDevice(id) {
   const { data } = await db.from('devices').select(DEV_COLS).eq('id', id).maybeSingle();
   if (!data) return;
