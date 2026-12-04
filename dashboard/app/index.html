@@ -488,7 +488,7 @@ let latest = {}, lastFix = {}, lastHours = {}, lastBatt = {}, lastSignal = {}, l
 let isAdmin = false, catalog = null;
 let me = null, shareRole = {};   // mon compte ; role sur les modules partages avec moi
 let view = 'list';   // 'list' : tous les modules ; 'detail' : le module sélectionné ; 'rides' : ses balades ; 'ride' : une balade
-let ridesCache = [], rideSel = null, homes = {};
+let ridesCache = [], rideSel = null;
 let zonesCache = [], zoneLayers = {};
 
 // ---------- Petites aides ----------
@@ -725,7 +725,7 @@ function renderPanel() {
       <div class="gauge-row">${svg('batt')}<span class="lbl">Batterie</span><span class="num"${batt && t.batt_v == null ? ` title="Relevé ${ago(batt.ts)}"` : ''}>${batt == null ? '—' : fmt(batt.batt_v, 1) + ' V'}</span></div>
     </div>
 
-    <button class="btn line hist-cta" data-act="rides"><span>${svg('route')}Historique des balades</span><small>${d.home_radius_m ? '' : 'pas de point de départ'}</small></button>
+    <button class="btn line hist-cta" data-act="rides"><span>${svg('route')}Historique des balades</span><small>${hasHomes() ? '' : 'pas de point de départ'}</small></button>
 
     ${role === 'viewer' ? '' : `<h2 class="sec">Commandes</h2>
     <div class="cmds">
@@ -734,7 +734,6 @@ function renderPanel() {
       ${cmd('collide', 'Anti-collision', `${fmt(d.collision_radius_m)} m`)}
       ${cmd('limit', 'Bridage', d.speed_limit ? 'Activé' : 'Désactivé', d.speed_limit ? 'alert' : '')}
       ${cmd('sleeppick', 'À l’arrêt', SLEEP_MODES[sleepOf(d)].label)}
-      ${owner ? cmd('home', 'Point de départ', d.home_radius_m ? `Cercle de ${fmt(d.home_radius_m)} m` : 'Aucun', d.home_radius_m ? 'on' : '') : ''}
       ${owner ? cmd('mode', 'Mode', (d.mode === 'sniffer' ? 'Sniffer' : 'Suivi') + (modePending ? ' · au prochain contact' : ''), modePending ? 'wait' : '', `data-mode="${d.mode === 'sniffer' ? 'tracker' : 'sniffer'}"`) : ''}
       ${isAdmin ? firmwareCtl(d) : ''}
     </div>`}
@@ -787,7 +786,7 @@ function renderList() {
   $('panelBody').innerHTML = `
     <div class="fleet-head"><h1>Mes modules</h1><div class="acts">${devices.some((d) => d.owner_id === me) ? '<button class="btn line" data-team>Équipe</button>' : ''}<button class="btn buoy" data-add>+ Ajouter</button></div></div>
     ${devices.length ? `<div class="mods">${items}</div>` : '<div class="empty">Aucun module sur ton compte. Appuie sur <b>Ajouter</b> et saisis le numéro de série et le code inscrits sur l’étiquette du boîtier.</div>'}
-    ${canEditZones() ? `<button class="btn line hist-cta" data-zones><span>${svg('zone')}Zones interdites</span><small>${zonesCache.length ? zonesCache.length + ' zone' + (zonesCache.length > 1 ? 's' : '') : 'aucune'}</small></button>` : ''}
+    ${canEditZones() ? `<button class="btn line hist-cta" data-zones><span>${svg('zone')}Zones et départs</span><small>${zonesCache.length || 'aucun'}</small></button>` : ''}
     <h2 class="sec">Alertes</h2>
     ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${liveAgo(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
     ${installBlock()}`;
@@ -888,7 +887,6 @@ function drawMarkers() {
       markers[d.id].setLatLng(ll).setIcon(markerIcon(d, cls));
       drawCollCircle(d.id, ll);
     }
-    drawHome(d);
   }
 }
 
@@ -915,14 +913,6 @@ async function drawSelected() {
     mapCentered = true;
   }
 }
-// Point de depart de chaque module : cercle plein clair (la balade commence en sortant).
-function drawHome(d) {
-  if (d.home_radius_m == null) { if (homes[d.id]) { homes[d.id].remove(); delete homes[d.id]; } return; }
-  const ll = [d.home_lat, d.home_lon];
-  if (!homes[d.id]) homes[d.id] = L.circle(ll, { radius: d.home_radius_m, color: '#0B7A8C', weight: 2, fillColor: '#0B7A8C', fillOpacity: .1, interactive: false }).addTo(map);
-  homes[d.id].setLatLng(ll).setRadius(d.home_radius_m);
-}
-
 // ---------- Données ----------
 async function refresh() {
   const { data, error } = await db.from('devices')
@@ -1232,8 +1222,8 @@ function renderRides(d) {
   $('panelBody').innerHTML = `
     <button class="btn quiet back" data-act="backdetail">${svg('back')}${esc(d.name)}</button>
     <div class="ride-head"><h1>Balades</h1>
-      <p>${d.home_radius_m ? 'Une balade commence quand le jet-ski sort du cercle de départ et se termine quand il y revient.'
-        : 'Pas encore de point de départ : pose-le dans Commandes → Point de départ. Chaque sortie du cercle démarre alors une balade.'}</p></div>
+      <p>${hasHomes() ? 'Une balade commence quand le jet-ski sort des cercles de départ et se termine quand il entre dans l’un d’eux.'
+        : 'Pas encore de point de départ : pose-le dans la liste des modules → Zones et départs. Chaque sortie du cercle démarre alors une balade.'}</p></div>
     ${ridesCache.length ? `<div class="mods">${items}</div>` : '<p class="empty-note" style="margin-top:18px">Aucune balade enregistrée.</p>'}
     ${installBlock()}`;
   for (const el of $('panelBody').querySelectorAll('[data-act]')) el.onclick = () => onAction(d, el.dataset.act, el.dataset);
@@ -1302,50 +1292,6 @@ function renderRide(d) {
     ${r.ended_at && roleOf(d) === 'owner' ? '<button class="btn quiet release" data-act="delride">Supprimer cette balade</button>' : ''}
     ${installBlock()}`;
   for (const el of $('panelBody').querySelectorAll('[data-act]')) el.onclick = () => onAction(d, el.dataset.act, el.dataset);
-}
-
-// Point de depart : cercle choisi sur la carte ou pose sur le jet-ski.
-async function homeDialog(d) {
-  const save = async (patch, msg) => {
-    const { error } = await db.from('devices').update(patch).eq('id', d.id);
-    if (error) return toast(error.message);
-    toast(msg);
-    refresh();
-  };
-  const has = d.home_radius_m != null;
-  let act = null, forced = null;
-  const p = formDialog(`<h3 id="dlgT">Point de départ</h3>
-    <p>${has ? 'Le cercle de départ des balades. Le modifier termine la balade en cours.'
-      : 'Une balade commence quand le jet-ski sort de ce cercle et se termine quand il y revient.'}</p>
-    <label class="field">Rayon du cercle (mètres)<input class="input" id="hR" type="number" inputmode="numeric" min="20" max="5000" value="${has ? d.home_radius_m : 100}" required></label>
-    <div class="actions" style="justify-content:flex-start">
-      ${has ? '<button type="button" class="btn line" data-x="map">Choisir sur la carte</button>' : ''}
-      <button type="button" class="btn line" data-x="here" ${d.last_lat == null ? 'disabled' : ''}>Sur le jet-ski</button>
-      ${has ? '<button type="button" class="btn quiet" data-x="remove" style="color:var(--port)">Retirer</button>' : ''}
-    </div>`,
-  has ? 'Enregistrer' : 'Choisir sur la carte', async () => {
-    const kind = forced || (has ? 'radius' : 'map');
-    forced = null;
-    const v = Number($('hR').value);
-    if (kind !== 'remove' && !(v >= 20 && v <= 5000)) return 'Rayon entre 20 et 5000 m';
-    act = { kind, r: Math.round(v) };
-    return true;
-  });
-  // Entree = bouton principal ; les autres boutons passent par la meme validation.
-  for (const b of $('dialogHost').querySelectorAll('[data-x]')) b.onclick = () => { forced = b.dataset.x; $('dlgOk').click(); };
-  const ok = await p;
-  if (!ok || !act) return;
-  if (act.kind === 'remove') {
-    if (!await ask({ title: 'Retirer le point de départ ?', text: 'Plus aucune balade ne sera enregistrée. Les balades déjà enregistrées sont gardées.', ok: 'Retirer', danger: true })) return;
-    return save({ home_lat: null, home_lon: null, home_radius_m: null }, 'Point de départ retiré');
-  }
-  if (act.kind === 'here') return save({ home_lat: d.last_lat, home_lon: d.last_lon, home_radius_m: act.r }, 'Point de départ posé sur le jet-ski');
-  if (act.kind === 'map') {
-    const ll = await pickPointOnMap('Point de départ', act.r);
-    if (!ll) return;
-    return save({ home_lat: ll[0], home_lon: ll[1], home_radius_m: act.r }, `Point de départ placé (cercle de ${fmt(act.r)} m)`);
-  }
-  return save({ home_radius_m: act.r }, `Cercle de départ réglé à ${fmt(act.r)} m`);
 }
 
 // ---------- Choix sur la carte ----------
@@ -1417,8 +1363,9 @@ function drawZoneOnMap() {
 
 // ---------- Zones interdites ----------
 const canEditZones = () => isAdmin || devices.some((d) => d.owner_id === me);
+const hasHomes = () => zonesCache.some((z) => z.kind === 'home');
 async function loadZones() {
-  const { data } = await db.from('zones').select('id,owner_id,name,points,limit_kmh').order('created_at');
+  const { data } = await db.from('zones').select('id,owner_id,kind,name,points,limit_kmh,radius_m').order('created_at');
   zonesCache = data || [];
   drawZones();
 }
@@ -1426,11 +1373,17 @@ function drawZones() {
   const seen = new Set();
   for (const z of zonesCache) {
     seen.add(z.id);
-    const tip = `${esc(z.name)}${z.limit_kmh ? ` · ${z.limit_kmh} km/h max` : ''}`;
+    const home = z.kind === 'home';
+    const tip = home ? `Départ « ${esc(z.name)} » · ${fmt(z.radius_m)} m` : `${esc(z.name)}${z.limit_kmh ? ` · ${z.limit_kmh} km/h max` : ''}`;
+    const sig = JSON.stringify([z.points, z.radius_m]);
+    if (zoneLayers[z.id] && zoneLayers[z.id]._sig !== sig) { zoneLayers[z.id].remove(); delete zoneLayers[z.id]; }
     if (!zoneLayers[z.id]) {
-      zoneLayers[z.id] = L.polygon(z.points, { color: '#D33A2C', weight: 2, fillColor: '#D33A2C', fillOpacity: .12 }).addTo(map);
+      zoneLayers[z.id] = home
+        ? L.circle(z.points[0], { radius: z.radius_m, color: '#0B7A8C', weight: 2, fillColor: '#0B7A8C', fillOpacity: .1 }).addTo(map)
+        : L.polygon(z.points, { color: '#D33A2C', weight: 2, fillColor: '#D33A2C', fillOpacity: .12 }).addTo(map);
+      zoneLayers[z.id]._sig = sig;
     }
-    zoneLayers[z.id].setLatLngs(z.points).bindTooltip(tip, { sticky: true });
+    zoneLayers[z.id].bindTooltip(tip, { sticky: true });
   }
   for (const id of Object.keys(zoneLayers)) {
     if (!seen.has(Number(id))) { zoneLayers[id].remove(); delete zoneLayers[id]; }
@@ -1447,20 +1400,100 @@ function openZones(dir = 'fwd') {
 }
 function renderZones() {
   const mine = zonesCache.filter((z) => isAdmin || z.owner_id === me);
-  const items = mine.map((z) => `<button class="mod zone-row" data-zone="${z.id}">
-      <span><span class="mod-name">${esc(z.name)}</span>
-        <div class="mod-sub">${z.points.length} points · ${z.limit_kmh ? `vitesse limite ${z.limit_kmh} km/h` : 'pas de vitesse limite'}</div></span>
-      <span class="mod-side">${svg('next')}</span></button>`).join('');
+  const homesL = mine.filter((z) => z.kind === 'home'), forb = mine.filter((z) => z.kind !== 'home');
+  const row = (z, sub) => `<button class="mod zone-row" data-zone="${z.id}">
+      <span><span class="mod-name">${esc(z.name)}</span><div class="mod-sub">${sub}</div></span>
+      <span class="mod-side">${svg('next')}</span></button>`;
   $('panelBody').innerHTML = `
     <button class="btn quiet back" data-zback>${svg('back')}Tous les modules</button>
-    <div class="ride-head"><h1>Zones interdites</h1>
-      <p>Valables pour tous tes modules. Un jet-ski qui entre dans une zone déclenche une alerte, et une autre s’il y dépasse la vitesse limite. La limitation automatique de la vitesse viendra quand le bridage par le calculateur sera disponible.</p></div>
-    <button class="btn buoy hist-cta" data-zdraw><span>${svg('zone')}Dessiner une zone</span></button>
-    ${mine.length ? `<div class="mods">${items}</div>` : '<p class="empty-note" style="margin-top:18px">Aucune zone pour l’instant.</p>'}
+    <div class="ride-head"><h1>Zones et départs</h1><p>Valables pour tous tes modules.</p></div>
+
+    <h2 class="sec">Points de départ</h2>
+    <p class="muted small" style="margin:0">Une balade commence quand un jet-ski sort des cercles de départ et se termine quand il entre dans l’un d’eux.</p>
+    <button class="btn line hist-cta" data-hnew><span>${svg('home')}Placer un point de départ</span></button>
+    ${homesL.length ? `<div class="mods">${homesL.map((z) => row(z, `Cercle de ${fmt(z.radius_m)} m`)).join('')}</div>` : ''}
+
+    <h2 class="sec">Zones interdites</h2>
+    <p class="muted small" style="margin:0">Un jet-ski qui entre dans une zone déclenche une alerte, et une autre s’il y dépasse la vitesse limite. La limitation automatique viendra avec le bridage par le calculateur.</p>
+    <button class="btn line hist-cta" data-zdraw><span>${svg('zone')}Dessiner une zone interdite</span></button>
+    ${forb.length ? `<div class="mods">${forb.map((z) => row(z, `${z.points.length} points · ${z.limit_kmh ? `vitesse limite ${z.limit_kmh} km/h` : 'pas de vitesse limite'}`)).join('')}</div>` : ''}
     ${installBlock()}`;
   $('panelBody').querySelector('[data-zback]').onclick = () => showList();
   $('panelBody').querySelector('[data-zdraw]').onclick = () => newZone();
-  for (const el of $('panelBody').querySelectorAll('[data-zone]')) el.onclick = () => editZone(Number(el.dataset.zone));
+  $('panelBody').querySelector('[data-hnew]').onclick = () => newHome();
+  for (const el of $('panelBody').querySelectorAll('[data-zone]')) {
+    const z = zonesCache.find((x) => x.id === Number(el.dataset.zone));
+    el.onclick = () => (z?.kind === 'home' ? editHome(z.id) : editZone(z.id));
+  }
+}
+// ---------- Points de depart ----------
+function homeForm(z) {
+  return `<label class="field">Nom<input class="input" id="hN" maxlength="40" required value="${esc(z?.name || 'Départ')}" autocomplete="off"></label>
+    <label class="field">Rayon du cercle (mètres, de 20 à 5000)<input class="input" id="hR" type="number" inputmode="numeric" min="20" max="5000" value="${z?.radius_m ?? 100}" required></label>`;
+}
+function readHomeForm() {
+  const name = $('hN').value.trim(), r = Number($('hR').value);
+  if (!name) return 'Donne un nom au point de départ';
+  if (!(r >= 20 && r <= 5000)) return 'Rayon entre 20 et 5000 m';
+  return { name, radius_m: Math.round(r) };
+}
+async function newHome() {
+  let f = null;
+  const ok = await formDialog(`<h3 id="dlgT">Point de départ</h3>
+    <p>Tu choisis ensuite l’endroit sur la carte.</p>${homeForm(null)}`, 'Choisir sur la carte', async () => {
+    const v = readHomeForm();
+    if (typeof v === 'string') return v;
+    f = v;
+    return true;
+  });
+  if (!ok || !f) return;
+  const ll = await pickPointOnMap(f.name, f.radius_m);
+  if (!ll) return;
+  const { error } = await db.from('zones').insert({ kind: 'home', name: f.name, radius_m: f.radius_m, points: [ll] });
+  if (error) return toast(error.message);
+  toast('Point de départ placé');
+  await loadZones();
+  if (view === 'zones') renderPanel();
+}
+async function editHome(id) {
+  const z = zonesCache.find((x) => x.id === id);
+  if (!z) return;
+  if (zoneLayers[id]) map.fitBounds(zoneLayers[id].getBounds(), { maxZoom: 17, ...fitPad() });
+  let act = null, forced = null;
+  const p = formDialog(`<h3 id="dlgT">${esc(z.name)}</h3>${homeForm(z)}
+    <div class="actions" style="justify-content:flex-start">
+      <button type="button" class="btn line" data-x="move">Déplacer sur la carte</button>
+      <button type="button" class="btn quiet" data-x="remove" style="color:var(--port)">Supprimer</button>
+    </div>`, 'Enregistrer', async () => {
+    const kind = forced || 'save';
+    forced = null;
+    if (kind === 'remove') { act = { kind }; return true; }
+    const f = readHomeForm();
+    if (typeof f === 'string') return f;
+    act = { kind, f };
+    return true;
+  });
+  for (const b of $('dialogHost').querySelectorAll('[data-x]')) b.onclick = () => { forced = b.dataset.x; $('dlgOk').click(); };
+  if (!await p || !act) return;
+  if (act.kind === 'remove') {
+    const last = zonesCache.filter((x) => x.kind === 'home').length === 1;
+    if (!await ask({ title: 'Supprimer ce point de départ ?', text: last ? 'C’est le dernier : plus aucune balade ne sera enregistrée (celles déjà enregistrées sont gardées).' : `Les balades ne partiront plus de « ${z.name} ».`, ok: 'Supprimer', danger: true })) return;
+    const { error } = await db.from('zones').delete().eq('id', id);
+    if (error) return toast(error.message);
+    toast('Point de départ supprimé');
+  } else {
+    let patch = act.f;
+    if (act.kind === 'move') {
+      const ll = await pickPointOnMap(act.f.name, act.f.radius_m);
+      if (!ll) return;
+      patch = { ...patch, points: [ll] };
+    }
+    const { error } = await db.from('zones').update(patch).eq('id', id);
+    if (error) return toast(error.message);
+    toast('Point de départ enregistré');
+  }
+  await loadZones();
+  if (view === 'zones') renderPanel();
 }
 function zoneForm(z) {
   return `<label class="field">Nom de la zone<input class="input" id="zN" maxlength="40" required value="${esc(z?.name || '')}" placeholder="ex. Plage surveillée" autocomplete="off"></label>
@@ -1655,7 +1688,7 @@ async function onAction(d, act, ds) {
     toast('Balade supprimée');
     return openRides(d, 'back');
   }
-  if (act === 'home') return homeDialog(d);
+
   if (act === 'leave') {
     if (!await ask({ title: 'Ne plus suivre ce module ?', text: `${d.name} disparaîtra de ta liste. Son propriétaire pourra te le partager à nouveau.`, ok: 'Ne plus suivre', danger: true })) return;
     const { error } = await db.rpc('team_leave', { p_device: d.id });
@@ -2084,7 +2117,7 @@ function refreshNow() {
 }
 
 // Fiche d'un module relue apres un contact (dernier contact, mode, position…).
-const DEV_COLS = 'id,owner_id,name,serial,home_lat,home_lon,home_radius_m,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m';
+const DEV_COLS = 'id,owner_id,name,serial,power_save,sleep_mode,vehicle_make,vehicle_model,vehicle_year,vehicle_model_id,mode,current_mode,fw_version,fw_built,fw_target,fw_size,fw_error,fw_progress,parked_interval_s,box_batt_low,last_cell_lat,last_cell_lon,last_cell_acc,last_cell_at,start_inhibit,speed_limit,inhibit_active,last_seen,last_lat,last_lon,last_can_alive,outside_geofence,geofence_lat,geofence_lon,geofence_radius_m,collision_radius_m';
 async function reloadDevice(id) {
   const { data } = await db.from('devices').select(DEV_COLS).eq('id', id).maybeSingle();
   if (!data) return;

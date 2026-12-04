@@ -88,17 +88,19 @@ des comptes, clé service), règles d'accès `sees_device` / `drives_device`.
 
 ## Balades : point de départ et historique
 
-Le propriétaire pose un **point de départ** (Commandes → Point de départ) : un cercle
-sur la position actuelle du jet-ski (100 m par défaut, de 20 à 5000 m).
+Le propriétaire pose ses **points de départ** dans la liste des modules → **Zones et
+départs** → **Placer un point de départ** : un nom, un rayon (100 m par défaut, de 20 à
+5000 m), puis un toucher sur la carte. Ils valent pour **tous ses modules**, et il peut
+y en avoir plusieurs (un par ponton).
 
-- Le jet-ski **sort du cercle** (avec 10 m de marge) : une balade commence, à partir
-  du dernier point vu dans le cercle.
-- Il **revient dans le cercle** : la balade se termine. Son tracé et ses chiffres
+- Le jet-ski **sort de tous les cercles** (avec 10 m de marge) : une balade commence, à
+  partir du dernier point vu dans un cercle.
+- Il **entre dans l'un des cercles** (le même ou un autre) : la balade se termine. Son tracé et ses chiffres
   (durée, distance, vitesses moyenne et max, régime max, carburant consommé, heures
   moteur) sont enregistrés dans `rides`.
 - Moins d'une minute ou de 150 m : c'est le GPS qui a tremblé au bord, la balade est
   ignorée.
-- Point de départ déplacé, modifié ou retiré : la balade en cours se termine.
+- Dernier point de départ supprimé : les balades en cours se terminent.
 
 **Précision :** moteur tournant, le boîtier relève sa position **chaque seconde** et
 l'envoie avec les relevés de régime (paquet toutes les ~4 s, table `positions`,
@@ -116,7 +118,7 @@ Côté serveur, tout se fait dans la base à chaque point GPS reçu (déclencheu
 
 ## Zones interdites
 
-Liste des modules → **Zones interdites** → **Dessiner une zone** : on touche la carte
+Liste des modules → **Zones et départs** → **Dessiner une zone interdite** : on touche la carte
 à chaque coin (3 points minimum, jusqu'à 200), puis **Terminer**, un nom et une
 vitesse limite (facultative). Les zones valent pour tous les modules du propriétaire ;
 les membres de son équipe les voient sur la carte.
@@ -133,5 +135,5 @@ jet-ski est dans une zone (migration 021) :
 de bridage du calculateur (docs/08). Les zones et leur vitesse limite sont prêtes
 pour ce jour-là.
 
-Le point de départ des balades peut aussi être **choisi sur la carte** (Commandes →
-Point de départ → Choisir sur la carte).
+Les points de départ sont rangés au même endroit (**Zones et départs**) : cercles
+bleus sur la carte, stockés dans `zones` avec `kind = 'home'` (migration 022).
