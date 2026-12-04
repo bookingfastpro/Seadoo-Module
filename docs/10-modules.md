@@ -18,8 +18,15 @@ pas à pas.
 1. **Brancher** : carte SIM sans code PIN, antennes 4G et GPS, accu 18650, câble USB-C.
    Le port du boîtier est détecté tout seul.
 2. **Installer le logiciel** : compile et installe la version `production` (aucune
-   identité dedans). Option « Boîtier recyclé : tout effacer » pour un boîtier repris
-   à un client (nouveau code d'appairage).
+   identité dedans). Option **« Boîtier recyclé : tout effacer »** pour un boîtier
+   repris à un client : connexion super-admin, l'atelier lit le numéro de série et
+   affiche le module et son compte, puis le **retire du compte avec tout son
+   historique** (fonction `recycle_device`), efface la mémoire du boîtier et réinstalle.
+   Le boîtier repart comme un neuf (nouveau code d'appairage, nouvelle étiquette).
+   Réservé au super-admin : brancher un boîtier sur un PC ne suffit jamais à le
+   détacher du compte de son propriétaire (antivol).
+   L'atelier lit l'adresse Supabase et la clé publique dans `tools/atelier.config.json`
+   (ignoré par git) : `{"supabaseUrl": "https://xxxx.supabase.co", "supabaseKey": "sb_publishable_..."}`.
 3. **Vérifier** : le boîtier redémarre en *mode atelier* (il reste éveillé) et se teste
    seul, résultat par résultat : accu, modem 4G, carte SIM, réseau et signal, internet
    (APN), serveur (ce premier contact l'enregistre), GPS (60 s), bus CAN.

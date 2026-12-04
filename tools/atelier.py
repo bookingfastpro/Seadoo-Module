@@ -32,6 +32,7 @@ ROOT = os.path.dirname(HERE)
 FIRMWARE = os.path.join(ROOT, "firmware")
 REGISTRE = os.path.join(HERE, "etiquettes", "boitiers.csv")
 PAGE = os.path.join(HERE, "atelier.html")
+CONFIG = os.path.join(HERE, "atelier.config.json")   # adresse Supabase + cle publique (ignore par git)
 PORT_HTTP = 8790
 busy = threading.Lock()   # une seule operation a la fois sur le port serie
 # Messages de PlatformIO / esptool traduits pour l'ecran.
@@ -142,6 +143,12 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif u.path == "/api/ports":
             self.send_json({"ports": ports(), "pio": pio_cmd() is not None})
+        elif u.path == "/api/config":
+            cfg = {}
+            if os.path.exists(CONFIG):
+                with open(CONFIG, encoding="utf-8") as f:
+                    cfg = json.load(f)
+            self.send_json(cfg)
         elif u.path == "/api/registre":
             self.send_json({"rows": registre()})
         elif u.path == "/api/flash":

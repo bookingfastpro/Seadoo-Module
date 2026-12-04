@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <style>
   :root {
     --foam: #E9F0EE; --surface: #F9FBFA; --ink: #0E2A3B; --ink-2: #4A6272; --ink-3: #7D93A0; --rule: #D3DFDC;
@@ -47,6 +48,7 @@
   .btn.line { background: transparent; color: var(--ink); border-color: var(--rule); }
   .btn.line:hover { border-color: var(--ink-2); }
   .btn.quiet { background: transparent; border-color: transparent; color: var(--ink-2); padding: 0 10px; }
+  .btn.danger { background: var(--port); border-color: var(--port); color: #fff; }
   .btn:disabled { opacity: .38; cursor: not-allowed; transform: none; }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 18px; }
 
@@ -74,6 +76,14 @@
   .field select:focus, .field input:focus { border-color: var(--lagoon); outline: none; box-shadow: 0 0 0 3px rgba(11, 122, 140, .18); }
   .check-line { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 14px; cursor: pointer; }
   .check-line input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--port); }
+  .recycle { margin-top: 14px; padding: 16px; border-radius: var(--r-tile); background: var(--foam); display: grid; gap: 12px; }
+  .recycle h3 { margin: 0; font-family: var(--display); font-weight: 700; font-size: 19px; }
+  .recycle .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  @media (max-width: 560px) { .recycle .row2 { grid-template-columns: minmax(0, 1fr); } }
+  .recycle .who { display: flex; justify-content: space-between; gap: 10px; align-items: center; font-size: 13px; color: var(--ink-2); }
+  .found { padding: 12px 14px; border-radius: var(--r-ctl); background: #fff; border: 1.5px solid var(--rule); font-size: 14px; }
+  .found.owned { border-color: var(--port); }
+  .found b { display: block; font-family: var(--display); font-size: 18px; }
 
   .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--foam); color: var(--ink-2); }
   .chip.ok { background: #DCEFE6; color: var(--starboard); } .chip.warn { background: #F8EAD2; color: var(--amber); } .chip.fail { background: #F7DEDB; color: var(--port); }
@@ -197,7 +207,9 @@ const st = {
   step: 1, port: localStorage.getItem('nx-port') || '', ports: [], pio: true,
   erase: false, flash: null,            // { phase, pct, log, error, tail, done }
   ident: null, checks: {}, test: null, // test: { running, verdict, error, log: [] }
+  admin: null, adminErr: '', recycle: null,   // recycle: { reading, serial, device, error }
 };
+let sb = null;   // client Supabase (connexion super-admin, pour recycler un boitier)
 
 // ---------- Etapes ----------
 const STEPS = [
@@ -246,13 +258,14 @@ function body(n) {
     const running = f && !f.done && !f.error;
     return `<p class="muted" style="margin:0">Compile et installe le logiciel NautiX par le câble (1 à 2 min la première fois). Le boîtier crée ensuite son numéro de série et son code à son premier démarrage.</p>
       <label class="check-line"><input type="checkbox" id="erase" ${st.erase ? 'checked' : ''} ${running ? 'disabled' : ''}>
-        <span><b>Boîtier recyclé : tout effacer</b><br><span class="muted small">Efface l'identité : le boîtier aura un nouveau code d'appairage. Seulement pour un boîtier repris à un client, <b>après l'avoir retiré de son compte</b> dans l'app : sinon le serveur le refusera.</span></span></label>
+        <span><b>Boîtier recyclé : tout effacer</b><br><span class="muted small">Pour un boîtier repris à un client : il est retiré de son compte avec tout son historique, puis remis à neuf (nouveau code d'appairage).</span></span></label>
+      ${st.erase ? recycleBlock(running) : ''}
       ${f ? `<div class="bar ${f.pct == null && !f.done && !f.error ? 'indet' : ''}"><i style="width:${f.done ? 100 : f.pct ?? 0}%"></i></div>
         <div class="phase"><span>${esc(f.done ? 'Logiciel installé' : f.phase || 'Préparation')}${f.log ? ` · <span class="muted">${esc(f.log)}</span>` : ''}</span><span class="num">${f.done ? 100 : f.pct ?? ''}${f.pct != null || f.done ? ' %' : ''}</span></div>` : ''}
       ${f?.error ? `<div class="alert">${esc(f.error)}${f.tail ? `<pre>${esc(f.tail.join('\n'))}</pre>` : ''}</div>` : ''}
       <div class="actions">
         ${f?.done ? '<button class="btn buoy" id="go2">Continuer</button>'
-          : `<button class="btn buoy" id="flash" ${running ? 'disabled' : ''}>${f?.error ? 'Réessayer' : 'Installer le logiciel'}</button>
+          : `<button class="btn ${st.erase ? 'danger' : 'buoy'}" id="flash" ${running || (st.erase && !st.recycle?.serial) ? 'disabled' : ''}>${f?.error ? 'Réessayer' : st.erase ? 'Retirer, effacer et installer' : 'Installer le logiciel'}</button>
              <button class="btn quiet" id="skip2" ${running ? 'disabled' : ''}>Déjà installé, passer</button>`}
         <button class="btn quiet" id="back" ${running ? 'disabled' : ''}>Retour</button>
       </div>`;
@@ -309,6 +322,70 @@ function body(n) {
   return '';
 }
 
+function recycleBlock(running) {
+  if (!sb) return '<div class="recycle"><div class="alert" style="margin:0">Connexion au serveur indisponible : fichier <code>tools/atelier.config.json</code> manquant.</div></div>';
+  if (!st.admin) {
+    return `<form class="recycle" id="adminForm">
+        <h3>Connexion super-admin</h3>
+        <span class="muted small">Seul le super-admin peut retirer un boîtier du compte d'un client (protection antivol).</span>
+        <div class="row2">
+          <label class="field">E-mail<input id="adEmail" type="email" autocomplete="username" required></label>
+          <label class="field">Mot de passe<input id="adPass" type="password" autocomplete="current-password" required></label>
+        </div>
+        ${st.adminErr ? `<div class="alert" style="margin:0">${esc(st.adminErr)}</div>` : ''}
+        <div><button class="btn">Se connecter</button></div>
+      </form>`;
+  }
+  const r = st.recycle;
+  let what = '';
+  if (!r || r.reading) what = '<div class="found">Lecture du numéro de série du boîtier…</div>';
+  else if (r.error) what = `<div class="alert" style="margin:0">${esc(r.error)}</div><div><button class="btn line" id="reread" type="button">Relire le boîtier</button></div>`;
+  else if (r.device?.owner_id) what = `<div class="found owned"><b>${esc(r.device.name)}</b>N° ${esc(r.serial)} · relié à un compte client. Il sera <b style="display:inline;font:inherit;color:var(--port)">retiré de ce compte et tout son historique effacé</b> (positions, alertes, décodage).</div>`;
+  else if (r.device) what = `<div class="found"><b>${esc(r.device.name)}</b>N° ${esc(r.serial)} · connu du serveur, sur aucun compte : il sera remis à neuf.</div>`;
+  else what = `<div class="found"><b>N° ${esc(r.serial)}</b>Inconnu du serveur : rien à retirer.</div>`;
+  return `<div class="recycle">
+      <div class="who"><span>Super-admin : <b>${esc(st.admin)}</b></span><button class="btn quiet" id="adOut" type="button" ${running ? 'disabled' : ''}>Se déconnecter</button></div>
+      ${what}
+    </div>`;
+}
+
+async function readForRecycle() {
+  st.recycle = { reading: true };
+  render();
+  const id = await new Promise((resolve) => {
+    let got = null;
+    const es = stream(`/api/test?port=${encodeURIComponent(st.port)}&run=0`, {
+      ident: (d) => { got = d; },
+      done: () => { es.close(); resolve(got); },
+      fail: (d) => { es.close(); resolve({ error: d.msg }); },
+      closed: () => resolve(got || { error: 'Connexion à l\'atelier perdue.' }),
+    });
+  });
+  if (!id || id.error) {
+    st.recycle = { error: (id?.error || 'Boîtier muet.') + ' Un boîtier neuf, jamais installé, n\'a pas besoin d\'être recyclé : décocher la case.' };
+    return render();
+  }
+  const { data, error } = await sb.from('devices').select('id,name,owner_id,last_seen').eq('serial', id.serial).maybeSingle();
+  st.recycle = error ? { error: error.message } : { serial: id.serial, device: data };
+  render();
+}
+
+async function adminLogin(e) {
+  e.preventDefault();
+  st.adminErr = '';
+  const { data, error } = await sb.auth.signInWithPassword({ email: $('adEmail').value, password: $('adPass').value });
+  if (error) { st.adminErr = 'E-mail ou mot de passe incorrect.'; return render(); }
+  const { data: isAdmin } = await sb.rpc('is_admin');
+  if (isAdmin !== true) {
+    await sb.auth.signOut();
+    st.adminErr = 'Ce compte n\'est pas super-admin.';
+    return render();
+  }
+  st.admin = data.user.email;
+  render();
+  readForRecycle();
+}
+
 function labelHtml(id, domId) {
   const url = $('appUrl').value.trim().replace(/\/+$/, '');
   let qr = '';
@@ -329,7 +406,16 @@ function wire() {
   const sel = $('portSel');
   if (sel) sel.onchange = () => { st.port = sel.value; localStorage.setItem('nx-port', st.port); render(); };
   const er = $('erase');
-  if (er) er.onchange = () => { st.erase = er.checked; };
+  if (er) er.onchange = () => {
+    st.erase = er.checked;
+    st.recycle = null;
+    render();
+    if (st.erase && st.admin) readForRecycle();
+  };
+  const af = $('adminForm');
+  if (af) af.onsubmit = adminLogin;
+  on('adOut', async () => { await sb.auth.signOut(); st.admin = null; st.recycle = null; render(); });
+  on('reread', readForRecycle);
   on('go1', () => { if (!st.port && $('portSel')) st.port = $('portSel').value; localStorage.setItem('nx-port', st.port); go(2); });
   on('flash', flash);
   on('skip2', () => { st.flash = null; go(3); });
@@ -350,8 +436,17 @@ function stream(url, handlers) {
   return es;
 }
 
-function flash() {
-  if (st.erase && !confirm('Tout effacer ?\n\nLe boîtier aura un nouveau code d\'appairage : l\'ancienne étiquette ne sera plus valable.\nIl doit d\'abord être retiré du compte de son client dans l\'app, sinon le serveur le refusera.')) return;
+async function flash() {
+  if (st.erase) {
+    const r = st.recycle;
+    if (!st.admin || !r?.serial) return;
+    const who = r.device ? `« ${r.device.name} »${r.device.owner_id ? ' sera retiré du compte de son client et tout son historique effacé' : ' sera supprimé du serveur'}` : 'Le boîtier';
+    if (!confirm(`Recycler le boîtier ${r.serial} ?\n\n${who}.\nSa mémoire sera effacée : nouveau code d'appairage, l'ancienne étiquette ne sera plus valable.\n\nCette action est définitive.`)) return;
+    st.flash = { phase: 'Retrait du compte client', pct: null };
+    render();
+    const { data, error } = await sb.rpc('recycle_device', { p_serial: r.serial });
+    if (error || !data?.ok) { st.flash.error = 'Retrait impossible : ' + (error?.message || 'réponse inattendue'); return render(); }
+  }
   st.flash = { phase: 'Démarrage', pct: null };
   render();
   const es = stream(`/api/flash?port=${encodeURIComponent(st.port)}&erase=${st.erase ? 1 : 0}`, {
@@ -404,6 +499,17 @@ async function loadReg() {
   }).join('') : '<li class="empty" style="background:none;border:0">Aucun boîtier préparé pour l\'instant.</li>';
 }
 
+fetch('/api/config').then((r) => r.json()).then(async (cfg) => {
+  if (!cfg.supabaseUrl || !cfg.supabaseKey || !window.supabase) return;
+  sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { storageKey: 'nx-atelier' } });
+  const { data } = await sb.auth.getSession();
+  if (data.session) {
+    const { data: isAdmin } = await sb.rpc('is_admin');
+    if (isAdmin === true) st.admin = data.session.user.email;
+    else await sb.auth.signOut();
+  }
+  render();
+});
 $('appUrl').value = localStorage.getItem('nx-app') || '';
 $('appUrl').oninput = () => { localStorage.setItem('nx-app', $('appUrl').value.trim()); if (st.step === 4) render(); };
 render();
