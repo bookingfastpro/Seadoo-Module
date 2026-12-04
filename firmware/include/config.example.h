@@ -65,8 +65,10 @@
 // Reveil au demarrage du moteur : un fil de plus, de CRX (meme broche RX du
 // transceiver) vers ce GPIO. Quand le moteur demarre, le bus s'anime et reveille
 // le boitier en ~1 s, au lieu d'attendre le prochain reveil programme.
-// Doit etre une broche RTC en entree seule : 34, 35, 36 ou 39. -1 = desactive.
-#define WAKE_PIN    34
+// Doit etre une broche RTC en entree seule : 36 ou 39. -1 = desactive.
+// PAS 34 : sur la LilyGO T-SIM7600 le GPIO34 est relie a la sortie STATUS du modem
+// (via le TXS0108). PAS 35 : mesure batterie. Carte NAUTIX v1 : 39.
+#define WAKE_PIN    39
 
 // ---------- Rythme ----------
 #define ACTIVE_INTERVAL_S   30                 // jet-ski allume : un point toutes les 30 s

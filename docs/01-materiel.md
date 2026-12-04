@@ -48,7 +48,7 @@ Transceiver CAN          Carte LilyGO
    GND  ───────────────── GND
    CTX (D) ────────────── GPIO 22
    CRX (R) ────────────── GPIO 21
-   CRX (R) ────────────── GPIO 34   (2e fil depuis CRX : reveil au demarrage moteur)
+   CRX (R) ────────────── GPIO 39   (2e fil depuis CRX : reveil au demarrage moteur ; pas 34 = STATUS modem)
    CANH ───────────────── CAN-H du jet-ski (prise diagnostic)
    CANL ───────────────── CAN-L du jet-ski
 
