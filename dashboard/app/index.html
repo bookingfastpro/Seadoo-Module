@@ -444,16 +444,40 @@ const fmt = (v, digits = 0) => v == null ? '—' : Number(v).toLocaleString('fr-
 function ago(ts) {
   if (!ts) return 'jamais vu';
   const s = (Date.now() - new Date(ts)) / 1000;
-  if (s < 90) return "à l'instant";
+  if (s < 10) return "à l'instant";
+  if (s < 60) return `il y a ${Math.floor(s)} s`;
+  if (s < 90) return 'il y a 1 min';
   if (s < 5400) return `il y a ${Math.round(s / 60)} min`;
   if (s < 172800) return `il y a ${Math.round(s / 3600)} h`;
   return `il y a ${Math.round(s / 86400)} j`;
 }
 function uptimeTxt(s) {
   if (s == null) return '';
+  s = Math.max(0, Math.floor(s));
   if (s < 120) return `${s} s`;
-  if (s < 7200) return `${Math.round(s / 60)} min`;
+  if (s < 7200) return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
   return `${(s / 3600).toFixed(1)} h`;
+}
+// Textes qui avancent tout seuls, chaque seconde (voir tickLive) : aucune requete.
+const liveAgo = (ts) => ts ? `<span data-ago="${esc(ts)}">${ago(ts)}</span>` : ago(ts);
+// Demarre il y a… : duree rapportee par le boitier + temps ecoule depuis ce point.
+function liveUptime(t) {
+  const start = Date.parse(t.ts) - t.uptime_s * 1000;
+  return `<span data-up="${start}">${uptimeTxt((Date.now() - start) / 1000)}</span>`;
+}
+// Prochain reveil dans… (boitier en veille).
+function wakeTxt(at) {
+  const s = Math.max(0, (at - Date.now()) / 1000);
+  return s < 60 ? 'moins d’une minute' : s < 600 ? `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, '0')} s` : `${Math.round(s / 60)} min`;
+}
+function liveWake(d) {
+  const at = Date.parse(d.last_seen) + (d.parked_interval_s || 1800) * 1000;
+  return `<span data-wake="${at}">${wakeTxt(at)}</span>`;
+}
+function tickLive() {
+  for (const el of document.querySelectorAll('[data-ago]')) el.textContent = ago(el.dataset.ago);
+  for (const el of document.querySelectorAll('[data-up]')) el.textContent = uptimeTxt((Date.now() - +el.dataset.up) / 1000);
+  for (const el of document.querySelectorAll('[data-wake]')) el.textContent = wakeTxt(+el.dataset.wake);
 }
 const ICON = {
   box: '<path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/>',
@@ -526,8 +550,8 @@ function healthTiles(d, t, lastFixTs) {
   const on = onlineState(d);
   const sniff = d.current_mode === 'sniffer';
   const box = tile('box', 'Boîtier', on.level, on.label,
-    on.label === 'En ligne' ? `Mode ${sniff ? 'sniffer' : 'suivi'}${t.uptime_s != null ? `, démarré il y a ${uptimeTxt(t.uptime_s)}` : ''}`
-    : on.label === 'En veille' ? `Prochain réveil dans ${on.wake} min environ` : `Dernier contact ${ago(d.last_seen)}`);
+    on.label === 'En ligne' ? `Mode ${sniff ? 'sniffer' : 'suivi'}${t.uptime_s != null && t.ts ? `, démarré il y a ${liveUptime(t)}` : ''}`
+    : on.label === 'En veille' ? `Prochain réveil dans ${liveWake(d)} environ` : `Dernier contact ${liveAgo(d.last_seen)}`);
 
   // 4G : qualité AT+CSQ de 0 à 31 (99 = inconnu), dBm = -113 + 2 x valeur.
   const op = t.operator ? t.operator.replace(/^F-/, '').replace(/^(.+) \1$/, '$1') : '';
@@ -544,8 +568,8 @@ function healthTiles(d, t, lastFixTs) {
   const sats = t.gps_sats != null ? `${t.gps_sats} satellite${t.gps_sats > 1 ? 's' : ''} sur ${t.gps_sats_view ?? '?'} visibles` : '';
   let gps;
   if (t.fix) gps = tile('gps', 'GPS', 'ok', 'Position précise', sats);
-  else if (d.last_cell_lat != null) gps = tile('gps', 'GPS', 'warn', 'Position approchée', `Par l'antenne 4G, à ${(Math.max(d.last_cell_acc || 0, 200) / 1000).toFixed(1)} km près. ${lastFixTs ? `Dernier GPS ${ago(lastFixTs)}.` : 'Jamais de GPS : mets le boîtier sous le ciel.'}`);
-  else gps = tile('gps', 'GPS', 'warn', 'Pas de position', lastFixTs ? `Dernier GPS ${ago(lastFixTs)}` : 'Mets le boîtier sous le ciel');
+  else if (d.last_cell_lat != null) gps = tile('gps', 'GPS', 'warn', 'Position approchée', `Par l'antenne 4G, à ${(Math.max(d.last_cell_acc || 0, 200) / 1000).toFixed(1)} km près. ${lastFixTs ? `Dernier GPS ${liveAgo(lastFixTs)}.` : 'Jamais de GPS : mets le boîtier sous le ciel.'}`);
+  else gps = tile('gps', 'GPS', 'warn', 'Pas de position', lastFixTs ? `Dernier GPS ${liveAgo(lastFixTs)}` : 'Mets le boîtier sous le ciel');
 
   const frames = t.can_frames, errs = t.can_errors || 0, miss = t.can_missed || 0;
   let can;
@@ -622,7 +646,7 @@ function renderPanel() {
         ${sniff ? '<span class="chip sniff">Sniffer</span>' : ''}
         ${d.outside_geofence ? '<span class="chip alert">Hors zone</span>' : ''}
       </div>
-      <div class="muted small" style="margin-top:8px">Dernier contact ${ago(d.last_seen)}</div>
+      <div class="muted small" style="margin-top:8px">Dernier contact ${liveAgo(d.last_seen)}</div>
     </section>
 
     ${consoleBlock(d, t)}
@@ -668,7 +692,7 @@ function renderPanel() {
     ${isAdmin ? `<button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button>` : ''}
 
     <h2 class="sec">Alertes</h2>
-    ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${ago(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
+    ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${liveAgo(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
     <button class="btn quiet release" data-act="release">Retirer ce module de mon compte</button>
     ${installBlock()}
   `;
@@ -700,7 +724,7 @@ function renderList() {
     return `<button class="mod" data-id="${esc(d.id)}" aria-label="Ouvrir ${esc(d.name)}">
       <span>
         <span class="mod-name"><span class="led ${on.level}"></span>${esc(d.name)}</span>
-        <div class="mod-sub">${on.label}, dernier contact ${ago(d.last_seen)}</div>
+        <div class="mod-sub">${on.label}, dernier contact ${liveAgo(d.last_seen)}</div>
         <div class="mod-tags">
           <span class="chip ${d.last_can_alive ? 'ok' : ''}"><span class="led"></span>Moteur ${d.last_can_alive ? 'allumé' : 'éteint'}</span>
           <span class="chip ${t.fix ? 'ok' : 'warn'}"><span class="led"></span>${pos}</span>
@@ -716,7 +740,7 @@ function renderList() {
     <div class="fleet-head"><h1>Mes modules</h1><button class="btn buoy" data-add>+ Ajouter</button></div>
     ${devices.length ? `<div class="mods">${items}</div>` : '<div class="empty">Aucun module sur ton compte. Appuie sur <b>Ajouter</b> et saisis le numéro de série et le code inscrits sur l’étiquette du boîtier.</div>'}
     <h2 class="sec">Alertes</h2>
-    ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${ago(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
+    ${alertsCache.length ? `<ul class="alerts">${alertsCache.map((x) => `<li><span>${esc(x.message)}</span><time datetime="${esc(x.ts)}">${liveAgo(x.ts)}</time></li>`).join('')}</ul>` : '<p class="empty-note">Aucune alerte récente.</p>'}
     ${installBlock()}`;
   $('panelBody').scrollTop = keepScroll;
   for (const b of $('panelBody').querySelectorAll('.mod')) b.onclick = () => selectDevice(b.dataset.id);
@@ -1031,7 +1055,7 @@ function firmwareCtl(d) {
   else if (pending) {
     const on = onlineState(d);
     txt = on.label === 'En ligne' ? 'Mise à jour envoyée : le boîtier la prend à son prochain contact (dans moins d’une minute)'
-      : on.label === 'En veille' ? `Mise à jour envoyée : le boîtier dort, il la prendra à son réveil (dans ${on.wake} min environ). Pour aller plus vite : le débrancher et le rebrancher`
+      : on.label === 'En veille' ? `Mise à jour envoyée : le boîtier dort, il la prendra à son réveil (dans ${liveWake(d)} environ). Pour aller plus vite : le débrancher et le rebrancher`
       : 'Mise à jour envoyée : le boîtier est hors ligne, il la prendra dès qu’il se reconnecte';
     if (d.last_can_alive) txt += '. Jamais moteur tournant : elle attendra l’arrêt du moteur';
   }
@@ -1279,7 +1303,7 @@ async function renderDecode() {
   let notice = '';
   if (!sniff) notice = `<div class="notice"><span>Le boîtier est en mode <b>suivi</b>. L'assistant a besoin du mode <b>sniffer</b> pour écouter le bus CAN.</span>
       ${d.mode === 'sniffer' ? '<span>Changement demandé. Le boîtier l’appliquera à son prochain contact (jusqu’à 30 min s’il est en veille : redémarre-le pour aller plus vite).</span>' : '<button class="btn buoy" data-dx="sniffer">Passer en sniffer</button>'}</div>`;
-  else if (contactS > 30) notice = `<div class="notice">Pas de nouvelles du boîtier depuis ${ago(d.last_seen)}. Vérifie qu'il est alimenté et qu'il capte la 4G.</div>`;
+  else if (contactS > 30) notice = `<div class="notice">Pas de nouvelles du boîtier depuis ${liveAgo(d.last_seen)}. Vérifie qu'il est alimenté et qu'il capte la 4G.</div>`;
   else if (!t.can_frames) notice = `<div class="notice">Le boîtier ne voit encore aucune trame CAN. Vérifie le branchement sur la prise diagnostic et réveille le jet-ski avec le bouton Start.${t.can_errors ? ` ${fmt(t.can_errors)} erreurs de bus : CAN-H / CAN-L inversés ou mauvais débit.` : ''}</div>`;
 
   const C = 2 * Math.PI * 20;
@@ -1565,7 +1589,9 @@ function subscribeLive() {
 
 function initLive() {
   subscribeLive();
-  // Affichage seul (aucune requete) : « il y a … », en ligne / en veille, decompte du reveil.
+  // Chaque seconde : « il y a … », duree depuis le demarrage, decompte du reveil (texte seul).
+  setInterval(() => { if (!document.hidden) tickLive(); }, 1000);
+  // Toutes les 15 s : le reste de l'affichage (en ligne / en veille, couleurs…), sans requete.
   setInterval(() => {
     if (document.hidden || !devices.length) return;
     renderPanel();
