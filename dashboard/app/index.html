@@ -200,8 +200,20 @@
   .switch.danger[aria-checked="true"] { background: var(--port); }
   .seg { display: inline-flex; background: #E3ECEA; border-radius: 11px; padding: 3px; }
   .seg button { border: 0; background: transparent; padding: 8px 14px; border-radius: 9px; font-weight: 600; color: var(--ink-2); cursor: pointer; min-height: 38px; transition: background .25s, color .25s; }
-  .seg.full { display: flex; }
-  .seg.full button { flex: 1; }
+  .cmds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .cmd, .opt { display: grid; gap: 3px; align-content: center; text-align: left; padding: 12px 14px; min-height: 66px; border-radius: var(--r-ctl);
+    border: 1.5px solid var(--rule); background: #fff; color: var(--ink); font: inherit; cursor: pointer; transition: border-color .2s, background .2s; }
+  .cmd:hover, .opt:hover { border-color: var(--ink-2); }
+  .cmd b, .opt b { font-weight: 600; font-size: 14px; }
+  .cmd span, .opt span { font-size: 13px; color: var(--ink-2); }
+  .cmd.on { background: #E8F5EF; border-color: #A8D8C2; }
+  .cmd.on span { color: #1F7A55; font-weight: 600; }
+  .cmd.alert { background: #FBE9E6; border-color: #EDB9B1; }
+  .cmd.alert span { color: var(--port); font-weight: 600; }
+  .cmd.wait span { color: var(--amber); }
+  .cmd:disabled { opacity: .5; cursor: default; }
+  .opts { display: grid; gap: 8px; }
+  .opt[aria-pressed="true"] { border-color: var(--lagoon); box-shadow: 0 0 0 3px rgba(11, 122, 140, .18); }
   .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 2px 8px rgba(14, 42, 59, .14); }
   .ctl .btn { min-height: 38px; padding: 0 12px; font-size: 14px; }
   .decode-cta { margin-top: 14px; width: 100%; justify-content: space-between; min-height: 56px; padding: 0 18px; }
@@ -681,31 +693,13 @@ function renderPanel() {
     </div>
 
     ${role === 'viewer' ? '' : `<h2 class="sec">Commandes</h2>
-    <div class="controls">
-      <div class="ctl">
-        <div><b>Démarrage autorisé</b><small class="${inhibitPending ? 'pending' : ''}">${inhibitPending ? 'Changement envoyé, appliqué au prochain contact' : d.inhibit_active ? 'Le démarrage est bloqué' : 'Le jet-ski peut démarrer'}</small></div>
-        <button class="switch" role="switch" aria-checked="${!d.start_inhibit}" data-act="inhibit" aria-label="Démarrage autorisé"></button>
-      </div>
-      ${owner ? `<div class="ctl">
-        <div><b>Mode du boîtier</b><small class="${modePending ? 'pending' : ''}">${modePending ? `Passage en ${d.mode === 'sniffer' ? 'sniffer' : 'suivi'} au prochain contact${d.current_mode === 'tracker' ? ' (jusqu’à 30 min à l’arrêt)' : ''}` : sniff ? 'Enregistre tout le bus CAN' : 'Envoie sa position'}</small></div>
-        <div class="seg" role="group" aria-label="Mode du boîtier">
-          <button data-act="mode" data-mode="tracker" aria-pressed="${d.mode !== 'sniffer'}">Suivi</button>
-          <button data-act="mode" data-mode="sniffer" aria-pressed="${d.mode === 'sniffer'}">Sniffer</button>
-        </div>
-      </div>` : ''}
-      <div class="ctl">
-        <div><b>Zone autorisée</b><small>${d.geofence_radius_m ? `Rayon de ${fmt(d.geofence_radius_m)} m, alerte à la sortie` : 'Aucune zone définie'}</small></div>
-        <button class="btn line" data-act="zone">${d.geofence_radius_m ? 'Retirer' : 'Créer ici'}</button>
-      </div>
-      <div class="ctl">
-        <div><b>Rayon anti-collision</b><small>Alerte quand deux rayons se touchent</small></div>
-        <button class="btn line" data-act="collide"><span class="num" style="font-size:18px">${fmt(d.collision_radius_m)} m</span></button>
-      </div>
-      <div class="ctl">
-        <div><b>Bridage de vitesse</b><small>Engin sans pilote uniquement</small></div>
-        <button class="switch danger" role="switch" aria-checked="${!!d.speed_limit}" data-act="limit" aria-label="Bridage de vitesse"></button>
-      </div>
-      ${sleepCtl(d)}
+    <div class="cmds">
+      ${cmd('inhibit', 'Démarrage', (d.start_inhibit ? 'Bloqué' : 'Autorisé') + (inhibitPending ? ' · au prochain contact' : ''), (d.start_inhibit ? 'alert' : 'on') + (inhibitPending ? ' wait' : ''))}
+      ${cmd('zone', 'Zone autorisée', d.geofence_radius_m ? `${fmt(d.geofence_radius_m)} m` : 'Aucune', d.geofence_radius_m ? 'on' : '')}
+      ${cmd('collide', 'Anti-collision', `${fmt(d.collision_radius_m)} m`)}
+      ${cmd('limit', 'Bridage', d.speed_limit ? 'Activé' : 'Désactivé', d.speed_limit ? 'alert' : '')}
+      ${cmd('sleeppick', 'À l’arrêt', SLEEP_MODES[sleepOf(d)].label)}
+      ${owner ? cmd('mode', 'Mode', (d.mode === 'sniffer' ? 'Sniffer' : 'Suivi') + (modePending ? ' · au prochain contact' : ''), modePending ? 'wait' : '', `data-mode="${d.mode === 'sniffer' ? 'tracker' : 'sniffer'}"`) : ''}
       ${isAdmin ? firmwareCtl(d) : ''}
     </div>`}
     ${isAdmin ? `<button class="btn decode-cta" data-act="decode"><span style="display:flex;align-items:center;gap:10px">${svg('wave')}Décoder le bus CAN</span><small>Assistant guidé</small></button>` : ''}
@@ -1153,6 +1147,10 @@ async function memberForm(m) {
   teamDialog();
 }
 
+// ---------- Bouton de commande ----------
+const cmd = (act, title, state, cls = '', extra = '') =>
+  `<button class="cmd ${cls}" data-act="${act}" ${extra}><b>${title}</b><span>${state}</span></button>`;
+
 // ---------- Mode a l'arret ----------
 const SLEEP_MODES = {
   connected: { label: 'Réactif', txt: 'Démarrage du jet-ski visible en 5 s environ. 4G en veille connectée : usage quotidien, location.' },
@@ -1160,14 +1158,16 @@ const SLEEP_MODES = {
   deep: { label: 'Hibernation', txt: 'Démarrage visible au réveil suivant (jusqu’à 30 min). Tout est éteint : hivernage, l’accu tient des mois.' },
 };
 const sleepOf = (d) => d.sleep_mode || (d.power_save ? 'deep' : 'connected');
-function sleepCtl(d) {
+async function pickSleep(d) {
   const cur = sleepOf(d);
-  return `<div class="ctl" style="grid-template-columns:1fr">
-        <div><b>À l’arrêt</b><small>${SLEEP_MODES[cur].txt}</small></div>
-        <div class="seg full" role="group" aria-label="Mode à l’arrêt">
-          ${Object.entries(SLEEP_MODES).map(([k, m]) => `<button data-act="sleep" data-sleep="${k}" aria-pressed="${k === cur}">${m.label}</button>`).join('')}
-        </div>
-      </div>`;
+  let pick = null;
+  const p = formDialog(`<h3 id="dlgT">À l’arrêt</h3>
+    <p>Ce que fait le boîtier quand le jet-ski est éteint.</p>
+    <div class="opts">${Object.entries(SLEEP_MODES).map(([k, m]) => `<button class="opt" data-sleep="${k}" aria-pressed="${k === cur}"><b>${m.label}</b><span>${m.txt}</span></button>`).join('')}</div>`,
+  'Valider', async (sub) => { pick = sub?.dataset.sleep || null; return true; });
+  $('dlgOk').hidden = true;
+  await p;
+  return pick;
 }
 
 // ---------- Mise a jour du boitier a distance ----------
@@ -1194,10 +1194,13 @@ function firmwareCtl(d) {
     if (d.last_can_alive) txt += '. Jamais moteur tournant : elle attendra l’arrêt du moteur';
   }
   else txt = `Version ${esc(d.fw_version.slice(0, 7))}${buildDate(d.fw_built) ? `, compilée le ${fmtBuild(buildDate(d.fw_built))}` : ''}${d.fw_error ? ` · dernier échec : ${esc(d.fw_error)}` : ''}`;
-  return `<div class="ctl">
-        <div><b>Logiciel du boîtier</b><small class="${pending ? 'pending' : ''}">${txt}</small></div>
-        <button class="btn line" data-act="${pending ? 'fwcancel' : 'fw'}" ${!d.fw_version && !pending ? 'disabled' : ''}>${pending ? 'Annuler' : 'Mettre à jour'}</button>
-      </div>`;
+  const state = !d.fw_version ? 'À flasher en USB'
+    : pending && d.fw_progress ? `Téléchargement ${Math.min(99, Math.round(d.fw_progress / d.fw_size * 100))} %`
+    : pending && d.fw_error ? 'Échec, nouvel essai'
+    : pending ? 'Envoyée · annuler'
+    : `Version ${esc(d.fw_version.slice(0, 7))}`;
+  return cmd(pending ? 'fwcancel' : 'fw', 'Logiciel', state, pending ? 'wait' : '',
+    `title="${esc(txt.replace(/<[^>]+>/g, ''))}"${!d.fw_version && !pending ? ' disabled' : ''}`);
 }
 function pickFile(accept) {
   return new Promise((resolve) => {
@@ -1276,6 +1279,12 @@ async function onAction(d, act, ds) {
     return refresh();
   }
   let msg = '';
+  if (act === 'sleeppick') {
+    const m = await pickSleep(d);
+    if (!m) return;
+    act = 'sleep';
+    ds = { sleep: m };
+  }
   if (act === 'fw') {
     msg = await updateFirmware(d);
     if (!msg) return;
