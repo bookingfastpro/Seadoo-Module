@@ -56,8 +56,11 @@
     const out = [];
     for (let b = 0; b < dlc; b++) out.push({ key: `${id}:${b}:1`, id, s: b, l: 1, be: true, x: (e) => e[5][b], rng: (e) => e[4][b] - e[3][b] });
     for (let b = 0; b + 1 < dlc; b++) {
-      out.push({ key: `${id}:${b}:2:be`, id, s: b, l: 2, be: true, x: (e) => e[6][b], rng: (e) => Math.max(e[4][b] - e[3][b], 0) * 256 });
-      out.push({ key: `${id}:${b}:2:le`, id, s: b, l: 2, be: false, x: (e) => e[7][b], rng: (e) => Math.max(e[4][b + 1] - e[3][b + 1], 0) * 256 });
+      // Amplitude d'un champ 16 bits : celle de ses DEUX octets. Sinon un compteur de
+      // message (0..15 sur l'octet bas, moyenne 7,5) passe pour une valeur stable.
+      const span = (e, hi, lo) => Math.max(e[4][hi] - e[3][hi], 0) * 256 + Math.max(e[4][lo] - e[3][lo], 0);
+      out.push({ key: `${id}:${b}:2:be`, id, s: b, l: 2, be: true, x: (e) => e[6][b], rng: (e) => span(e, b, b + 1) });
+      out.push({ key: `${id}:${b}:2:le`, id, s: b, l: 2, be: false, x: (e) => e[7][b], rng: (e) => span(e, b + 1, b) });
     }
     return out;
   }
@@ -88,11 +91,45 @@
     return { k, o: my - k * mx, r2: (sxy * sxy) / (sxx * syy) };
   }
 
+  // Tolerance d'une valeur lue au compteur. Les heures s'affichent en heures entieres
+  // (668,5 h s'affiche « 668 ») ; la jauge de carburant est grossiere.
+  function within(kind, v, y) {
+    if (kind === 'engine_hours') return v >= y - 0.15 && v < y + 1.1;
+    if (kind === 'fuel_pct') return Math.abs(v - y) <= 4;
+    return Math.abs(v - y) <= Math.max(Math.abs(y) * 0.03, 1);
+  }
+
+  // Valeurs lentes (heures, carburant), ou une seule valeur connue : brut x echelle ronde,
+  // sans decalage, qui doit coller a chaque etape et rester stable pendant chacune.
+  function ratioCandidates(kind, f, id, pts, others) {
+    const out = [];
+    const xs = pts.map((p) => f.x(p.byId.get(id)));
+    if (xs.some((x) => !(x > 0))) return out;
+    NICE.forEach((k, rank) => {
+      const vs = xs.map((x) => x * k);
+      if (!pts.every((p, i) => within(kind, vs[i], p.y))) return;
+      const tol = kind === 'engine_hours' ? 1 : kind === 'fuel_pct' ? 4 : Math.max(...pts.map((p) => p.y)) * 0.03;
+      const unstable = pts.some((p) => f.rng(p.byId.get(id)) * k > tol);
+      // Heures et carburant ne bougent pas quand on demarre le moteur : un champ qui
+      // change beaucoup dans les autres etapes n'est probablement pas le bon.
+      const slow = kind === 'engine_hours' || kind === 'fuel_pct';
+      const jumps = slow && others.some((e) => e && Math.abs(f.x(e) * k - vs[0]) > tol * 2);
+      const err = Math.max(...pts.map((p, i) => Math.abs(vs[i] - p.y))) / Math.max(...pts.map((p) => Math.abs(p.y)), 1);
+      const score = 1 - err - (unstable ? 0.5 : 0) - (jumps ? 0.4 : 0) - rank * 0.004;
+      out.push({ ...pick(f), k, o: 0, score, err, r2: null, xs, ys: pts.map((p) => p.y), labels: pts.map((p) => p.label) });
+    });
+    return out;
+  }
+
   // Candidats pour un signal, du meilleur au moins bon (max `limit`).
   function analyze(steps, kind, limit = 5) {
     const pts = pointsFor(steps, kind);
     const distinct = new Set(pts.map((p) => p.y)).size;
-    if (!pts.length) return { kind, points: 0, candidates: [], need: 'Fais au moins une étape qui donne cette valeur.' };
+    // Sans aucune valeur non nulle relevee (ex. aucune etape de vitesse), il n'y a rien a
+    // trouver : n'importe quel octet qui vaut 0 « collerait ».
+    if (!pts.some((p) => p.y !== 0)) return { kind, points: pts.length, candidates: [], need: 'Fais au moins une étape où cette valeur n’est pas nulle.' };
+    const ratio = kind === 'fuel_pct' || kind === 'engine_hours' || distinct < 2;
+    const allSummaries = steps.filter((s) => s.state === 'done' && s.summary && Array.isArray(s.summary.ids));
     // Identifiants presents dans toutes les etapes utiles.
     let ids = [...pts[0].byId.keys()].filter((id) => pts.every((p) => p.byId.has(id)));
     const cands = [];
@@ -100,7 +137,10 @@
       for (const f of fieldsOf(pts[0].byId.get(id))) {
         if (pts.some((p) => f.s + f.l > p.byId.get(id)[2])) continue;
         const xs = pts.map((p) => f.x(p.byId.get(id)));
-        if (distinct >= 2) {
+        if (ratio) {
+          const others = allSummaries.map((s) => s.summary.ids.find((e) => e[0] === id));
+          cands.push(...ratioCandidates(kind, f, id, pts.filter((p) => p.y !== 0), others));
+        } else {
           const r = fit(xs, pts.map((p) => p.y));
           if (!r || r.k <= 0) continue;                         // ces signaux croissent avec la valeur brute
           let k = snap(r.k);
@@ -115,19 +155,6 @@
           if (!NICE.includes(k)) score -= 0.05;                 // echelle non « ronde » : moins probable
           if (distinct === 2) score -= 0.1;                     // 2 points : n'importe quel champ s'aligne
           cands.push({ ...pick(f), k, o: round(o), score, err, r2: r.r2, xs, ys: pts.map((p) => p.y), labels: pts.map((p) => p.label) });
-        } else {
-          // Une seule valeur connue : on cherche brut x echelle ronde ≈ valeur.
-          const y = pts[0].y, x = xs[0];
-          if (!(x > 0)) continue;
-          for (const k of NICE) {
-            const v = x * k;
-            const err = Math.abs(v - y) / Math.max(Math.abs(y), 1);
-            if (err > 0.02) continue;
-            // Stabilite : la valeur ne doit pas bouger pendant l'etape (carburant, heures).
-            const e = pts[0].byId.get(id);
-            const unstable = f.rng(e) * k > Math.max(Math.abs(y) * 0.05, 1);
-            cands.push({ ...pick(f), k, o: 0, score: 1 - err - (unstable ? 0.5 : 0) - (k === 1 ? 0 : 0.01), err, r2: null, xs, ys: [y], labels: [pts[0].label] });
-          }
         }
       }
     }
@@ -144,7 +171,8 @@
       kind, points: pts.length, distinct, candidates: best,
       need: (kind === 'rpm' || kind === 'speed_kmh') && distinct < 3
         ? `Résultat peu fiable : seulement ${distinct} valeur${distinct > 1 ? 's' : ''} connue${distinct > 1 ? 's' : ''} (moteur coupé compris). Termine au moins ${3 - distinct} étape${3 - distinct > 1 ? 's' : ''} de plus avec une autre valeur.`
-        : kind === 'fuel_pct' && distinct < 2 ? 'Une seule valeur : plusieurs champs peuvent correspondre. Refaire l’étape après un plein rend le résultat sûr.' : '',
+        : kind === 'fuel_pct' && distinct < 2 ? 'Une seule valeur : plusieurs champs peuvent correspondre. Refaire l’étape après un plein rend le résultat sûr.'
+        : kind === 'engine_hours' && distinct < 2 ? 'Une seule valeur : plusieurs champs peuvent correspondre. Refaire l’étape quand le compteur a changé d’heure rend le résultat sûr.' : '',
     };
   }
 
