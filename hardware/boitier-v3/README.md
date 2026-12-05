@@ -37,3 +37,8 @@ Même brochage que la prise diagnostic BRP : le câble Y se branche directement 
 - 3 vis Plastite #4 × 1/4" (ou vis plastique 2,9 × 6,5) + 2 vis Plastite #6 × 3/8" (ou vis plastique 3,5 × 9,5)
 - 4 inserts thermo M3 (Ø4,0) + 4 vis M3 × 10, 4 vis plastique Ø2,9 × 6,5, cordon silicone Ø1,5
 - Antenne 4G souple U.FL, patch GPS 25 × 25 U.FL
+
+
+## Carte v1.3 : USB-C vertical
+
+Le USB-C coudé (HRO TYPE-C-31-M-12) est remplacé par un USB-C vertical SHOU HAN TYPE-C 16PLT-H6.5 (LCSC C3151748), à (5 ; 43) sur la carte. On branche le câble par le dessus, couvercle ouvert (flash, config, logs). Le boîtier ne change pas ; `boitier_v3.py` contrôle en plus que la fiche (surmoulage 12,5 × 7) descend librement.

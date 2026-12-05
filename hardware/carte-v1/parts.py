@@ -100,7 +100,7 @@ add("D4", (KL + "Diode_SMD.pretty", "D_SOD-123"), "B5819W", "C8598", 8.0, 31.5, 
 add("D5", (KL + "Diode_SMD.pretty", "D_SOD-123"), "B5819W", "C8598", 8.0, 34.5, 180, {"1": "VLDO_IN", "2": "VBUS"})
 
 # ---------------------------------------------------------------- USB-C + CH340C + reset auto
-add("J4", (KL + "Connector_USB.pretty", "USB_C_Receptacle_HRO_TYPE-C-31-M-12"), "USB-C", "C165948", 3.6, 43.0, 270,
+add("J4", ("NAUTIX", "USB-C-SMD_SOUHAN_TYPE-C-16PLT-H6.5"), "USB-C vertical", "C3151748", 5.0, 43.0, 90,
     {"A1": "GND", "A12": "GND", "B1": "GND", "B12": "GND", "A4": "VBUS", "A9": "VBUS", "B4": "VBUS", "B9": "VBUS",
      "A5": "CC1", "B5": "CC2", "A6": "USB_DP", "B6": "USB_DP", "A7": "USB_DN", "B7": "USB_DN", "A8": "", "B8": "",
      "S1": "GND"})

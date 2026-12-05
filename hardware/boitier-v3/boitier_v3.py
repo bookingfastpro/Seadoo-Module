@@ -6,7 +6,7 @@ Génère :  python3 boitier_v3.py   ->  boitier_v3_fond.stl, boitier_v3_couvercl
 Dépendances : pip install manifold3d trimesh numpy matplotlib
 
 Repère intérieur (vue de dessus, mm) :
-  X 0..L         carte v1.2 (à 0,5 mm des parois); USB-C flashé avant montage
+  X 0..L         carte v1.3 (à 0,9 mm des parois); USB-C vertical branchable couvercle ouvert
                  carte v1.2, vissée sur 4 plots (vis plastique Ø2,9) + tenue par l'embase DT13-6P
   Y 0            paroi avant : l'embase DT13-6P (soudée sur la carte) la traverse, collerette serrée dedans
   Z 0            dessous du fond
@@ -38,7 +38,7 @@ DT_SCREW_X, DT_SCREW_D = (-15.94, 16.95), 3.94     # 2 vis #6 Plastite par l'ext
 DT_FLANGE_X, DT_FLANGE_Y = (-20.89, 21.91), 17.63  # collerette : x repère embase, ±y autour de l'axe
 DT_WALL = 2.5                            # paroi amincie autour de l'embase (dépassement du nez pour la fiche DT06)
 
-ZC = 0.0                                 # pas de zone USB : on flashe la carte avant de la monter (version compacte)
+ZC = 0.0                                 # USB-C vertical (carte v1.3) : on branche par le dessus, couvercle ouvert
 L = ZC + (PCB_X1 - PCB_X0) + 2 * GAP     # 105,5 : longueur intérieure
 W = (PCB_Y1 - PCB_Y0) + GAP + GAP_DT     # 101,8 : largeur intérieure
 STANDOFF = 4.0                           # dessous de carte à 4 mm du fond intérieur
@@ -259,8 +259,15 @@ def check(base, lid_in_place):
         at(dt_to_box(DT_FLANGE_X[0]), 0.2, DT_Z - DT_FLANGE_Y))
     assert (fl ^ base).volume() < 0.5, f"collerette DT13 dans le fond ou les parois ({(fl ^ base).volume():.2f})"
     assert (fl ^ lid_in_place).volume() < 0.01, "collerette DT13 contre le couvercle"
-    nut = fl
-    print("contrôles OK : carte, composants, embase DT13-6P")
+    # fiche USB-C (surmoulage 12,5 × 7, sur l'axe x 5 / y 43 carte) : doit descendre depuis le haut, couvercle ouvert
+    ux, uy = pcb_to_box(5.0, 43.0)
+    zj = FLOOR + STANDOFF + PCB_T + 6.5
+    plug = box(7.0, 12.5, FLOOR + H + 30 - zj).translate(at(ux - 3.5, uy - 6.25, zj))
+    assert (plug ^ base).volume() < 0.01, f"fiche USB-C gênée par le fond ({(plug ^ base).volume():.2f})"
+    for ref, p in parts:
+        if ref != "J4":
+            assert (plug ^ p).volume() < 0.01, f"fiche USB-C gênée par {ref}"
+    print("contrôles OK : carte, composants, embase DT13-6P, accès fiche USB-C")
 
 
 def export(man, path):
