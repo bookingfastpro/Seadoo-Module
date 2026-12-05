@@ -6,3 +6,6 @@ __pycache__/
 .DS_Store
 tools/etiquettes/
 tools/atelier.config.json
+
+# Modeles 3D des composants (40 Mo, regeneres par easyeda2kicad)
+hardware/carte-nautix/lib/nautix.3dshapes/
