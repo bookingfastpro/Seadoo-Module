@@ -60,7 +60,7 @@
   .nav .btn { min-height: 44px; padding: 0 16px; font-size: 15px; }
 
   /* ---------- Accueil : annonce du lancement + scene vivante ---------- */
-  .hero { position: relative; overflow: hidden; padding: 64px 0 120px; isolation: isolate; }
+  .hero { position: relative; overflow: hidden; padding: 88px 0 168px; isolation: isolate; min-height: calc(100vh - 72px); display: flex; align-items: center; }
   .hero .chart { position: absolute; inset: -40px -10%; width: 120%; height: calc(100% + 80px); opacity: .55; pointer-events: none; animation: drift 26s ease-in-out infinite alternate; }
   .hero .glow { position: absolute; z-index: -1; width: 720px; height: 720px; right: -160px; top: -120px; border-radius: 50%;
                 background: radial-gradient(closest-side, rgba(255, 180, 0, .22), rgba(255, 180, 0, 0)); filter: blur(10px); animation: breathe 7s ease-in-out infinite; }
@@ -69,7 +69,7 @@
   .hero .waves svg { position: absolute; bottom: 0; width: 200%; height: 100%; }
   .hero .waves .w1 { animation: swell 16s linear infinite; opacity: .55; }
   .hero .waves .w2 { animation: swell 11s linear infinite reverse; opacity: .8; }
-  .hero > .wrap { position: relative; display: grid; grid-template-columns: 1.02fr .98fr; gap: 52px; align-items: center; }
+  .hero > .wrap { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: clamp(56px, 7vw, 104px); align-items: center; }
 
   /* Annonce du lancement */
   .launch { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px 8px 10px; border-radius: 99px;
@@ -85,17 +85,17 @@
   .launch .arr { display: inline-block; transition: transform .3s var(--ease); }
   .launch:hover .arr { transform: translateX(4px); }
 
-  .hero h1 { font-size: clamp(60px, 8vw, 112px); margin-top: 22px; }
+  .hero h1 { font-size: clamp(56px, 7.2vw, 100px); margin-top: 34px; line-height: .98; }
   .hero h1 .w { display: inline-block; animation: word .9s var(--ease) both; }
   .hero h1 .w:nth-child(1) { animation-delay: .15s; } .hero h1 .w:nth-child(2) { animation-delay: .27s; }
   .hero h1 .w:nth-child(3) { animation-delay: .39s; } .hero h1 .w:nth-child(4) { animation-delay: .51s; } .hero h1 .w:nth-child(5) { animation-delay: .63s; }
   .hero h1 em { font-style: normal; color: transparent; background: linear-gradient(100deg, var(--buoy-deep) 20%, var(--buoy) 45%, #FFD66B 50%, var(--buoy) 55%, var(--buoy-deep) 80%);
                 background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; animation: word .9s var(--ease) both .39s, shimmer 5s linear infinite 1.4s; }
-  .hero .lead { margin-top: 22px; animation: rise .9s var(--ease) both .75s; }
-  .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; animation: rise .9s var(--ease) both .9s; }
+  .hero .lead { margin-top: 32px; max-width: 46ch; line-height: 1.7; animation: rise .9s var(--ease) both .75s; }
+  .hero-cta { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 44px; animation: rise .9s var(--ease) both .9s; }
   .hero-cta .btn.buoy { position: relative; box-shadow: 0 12px 30px -12px rgba(184, 127, 0, .8); }
   .hero-cta .btn.buoy:hover { transform: translateY(-2px); }
-  .audience { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; animation: rise .9s var(--ease) both 1.05s; }
+  .audience { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 36px; animation: rise .9s var(--ease) both 1.05s; }
   .tag { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 99px; background: var(--surface); font-size: 14px; font-weight: 600; color: var(--ink-2); }
   .tag i { width: 8px; height: 8px; border-radius: 50%; background: var(--starboard); }
 
@@ -238,9 +238,9 @@
   @media (max-width: 920px) {
     .nav-links { display: none; }
     .nav .wrap { justify-content: space-between; }
-    .hero { padding: 28px 0 56px; }
     .hero .wrap { grid-template-columns: 1fr; gap: 36px; }
-    .hero { padding-bottom: 96px; }
+    .hero { padding: 56px 0 120px; min-height: 0; display: block; }
+    .hero > .wrap { gap: 64px; }
     .scene { height: 460px; }
     .sc-alert { width: 222px; right: 12px; top: 12px; }
     .sc-panel { left: 12px; bottom: 12px; width: 232px; }
