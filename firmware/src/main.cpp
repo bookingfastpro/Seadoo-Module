@@ -1846,7 +1846,50 @@ static uint32_t activeIntervalMs() {
 #endif
 }
 
+// Ligne CAN qui bouge (trames en cours) : plusieurs changements de niveau en ~60 ms.
+// Une ligne bloquee au bas (transceiver sans courant) ne compte pas comme active.
+static bool canLineActive() {
+  pinMode(CAN_RX_PIN, INPUT);
+  int prev = digitalRead(CAN_RX_PIN), edges = 0;
+  uint32_t t0 = millis();
+  while (millis() - t0 < 60 && edges < 4) {
+    int v = digitalRead(CAN_RX_PIN);
+    if (v != prev) { edges++; prev = v; }
+  }
+  return edges >= 2;
+}
+
+// Le jet-ski parle encore mais le controleur CAN du boitier n'entend plus rien (bus
+// perturbe, outil branche sur la prise diag...) : on le relance au lieu de s'endormir.
+// Avant, le boitier croyait le jet-ski eteint et dormait 30 min, contact mis.
+static bool canRescue() {
+  twai_stop();
+  twai_driver_uninstall();
+  if (!canLineActive()) return false;
+  for (int attempt = 1; attempt <= 3; attempt++) {
+    Serial.printf("# Bus CAN actif mais muet pour le boitier : relance du CAN (%d/3)\n", attempt);
+    canFrameCount = 0;
+    if (!canStart()) { delay(200); continue; }
+    uint32_t t0 = millis();
+    while (millis() - t0 < 1500) {
+      pollCan();
+      if (canFrameCount > 0) return true;
+      delay(5);
+    }
+    twai_stop();
+    twai_driver_uninstall();
+    delay(300);
+  }
+  return false;
+}
+
 static void goToSleep() {
+  // Jamais de sommeil tant que la ligne CAN montre des trames : on reprend l'ecoute.
+  if (canRescue()) {
+    Serial.println("# CAN relance : le jet-ski est toujours allume");
+    return;
+  }
+  bool busTalking = canLineActive();     // encore active apres 3 relances : on reverifiera vite
   Serial.printf("Sommeil pour %lu s\n", (unsigned long)parkedIntervalS);
 #if COLLISION_ENABLE && THROTTLE_LIMIT_ENABLE
   throttleRelease();                    // en veille : la telecommande garde le servo
@@ -1872,7 +1915,8 @@ static void goToSleep() {
   // reste coupe jusqu'a revoir le bus vivant (sinon reveil en boucle).
   if (canFrameCount > 0) wakeState.engineWakeOff = false;
   else if (wokeByEngine()) wakeState.engineWakeOff = true;
-  esp_sleep_enable_timer_wakeup((uint64_t)parkedIntervalS * 1000000ULL);
+  // Ligne CAN encore active mais illisible : reveil dans 2 min pour reessayer, pas 30.
+  esp_sleep_enable_timer_wakeup((uint64_t)(busTalking ? 120 : parkedIntervalS) * 1000000ULL);
 #if WAKE_ON_CAN_RX
   // Veille legere en surveillant directement la ligne CAN (CRX, aucun fil en plus) :
   // au repos elle est au niveau haut ; la premiere trame du jet-ski qui demarre la passe
