@@ -145,7 +145,7 @@ Tableau de résultats à tenir :
 | fuel_pct | GTX 2023 | | | | | jauge |
 | engine_hours | GTX 2023 | 0x342 | 6-7 | gros-boutiste | ÷ 60 (minutes) | compteur (668 et 669 h) |
 | batt_v | GTX 2023 | 0x342 | 4 | – | × 0,1 | 12,3 V contact mis, 14,05 V au ralenti (charge) |
-| coolant_c | GTX 2023 | 0x316 | 4 | – | brut − 40 (à confirmer, peut-être des °F) | 75 moteur froid, 82 → 108 au ralenti |
+| coolant_c | GTX 2023 | 0x316 | 4 | – | **brut − 60** (calé moteur froid : brut 72 pour 12 °C dehors) | 75 → 15 °C froid, 82 → 108 = 22 → 48 °C au ralenti ; à revérifier moteur chaud |
 | rpm | GTX 2026 | | | | | |
 | … | | | | | | |
 
