@@ -21,6 +21,17 @@
       help: 'Démarre le moteur et laisse-le au ralenti. Note le régime affiché au compteur. Uniquement sur l’eau ou avec le refroidissement branché.' },
     { key: 'ride', label: 'Balade libre (vitesse)', ref: null, series: true, secs: 150,
       help: 'Roule normalement 2 à 3 minutes, en extérieur : accélère, ralentis, varie la vitesse entre l’arrêt et 40 km/h ou plus. Rien à noter : le boîtier compare le bus avec sa vitesse GPS.' },
+    { key: 'sea', label: 'Sortie en mer (séance complète)', ref: null, series: true, secs: 600, auto: true,
+      hint: '5 à 10 min en mer', zero: [],
+      help: 'Une seule sortie enregistre tout le bus seconde par seconde avec la vitesse GPS : vitesse, régime, température, carburant, accélérateur, modes. Appuie sur Démarrer au ponton (le boîtier passe seul en mode sniffer), range le téléphone, puis Terminer au retour. Le téléphone peut se verrouiller : l’enregistrement continue dans le boîtier.',
+      list: [
+        'Au ponton : 1 min au ralenti, sans toucher à rien.',
+        'Accélère doucement jusqu’à fond, par paliers (10, 20, 30, 40, 50 km/h…), garde chaque palier 10 à 15 s.',
+        'Une ou deux accélérations franches de l’arrêt à pleine vitesse.',
+        'Active puis coupe le Cruise (ou le mode ralenti / Slow) en roulant, 20 s chacun.',
+        'Marche arrière et point mort quelques secondes, frein (iBR) si le jet-ski en a.',
+        'Retour au ponton : 1 min au ralenti moteur chaud, puis coupe le moteur et attends 30 s avant Terminer.',
+      ] },
     { key: 'fuel', label: 'Niveau de carburant', ref: 'fuel_pct', placeholder: 'ex. 75', secs: 20,
       help: 'Moteur coupé ou au ralenti. Note le niveau de carburant affiché, en %. (Faire une 2e fois après un plein améliore le résultat.)' },
     { key: 'hours', label: 'Heures moteur', ref: 'engine_hours', placeholder: 'ex. 42.3', secs: 20,
@@ -132,7 +143,8 @@
   }
 
   function analyzeRide(steps, limit) {
-    const rides = steps.filter((s) => s.state === 'done' && s.step_key === 'ride' && s.summary && s.summary.series);
+    const seriesKeys = STEPS.filter((t) => t.series).map((t) => t.key);   // balade libre et sortie en mer
+    const rides = steps.filter((s) => s.state === 'done' && seriesKeys.includes(s.step_key) && s.summary && s.summary.series);
     // On assemble les balades qui ont les memes identifiants (cas normal : meme jet-ski).
     const samples = [];
     let ids = null;

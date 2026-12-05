@@ -425,6 +425,7 @@
   .step.done .step-card h4 .st { color: var(--starboard); }
   .step.rec .step-card h4 .st { color: var(--port); }
   .step-card p { margin: 6px 0 0; color: var(--ink-2); font-size: 14px; max-width: 60ch; }
+  .step-card .todo { margin: 8px 0 0; padding-left: 20px; color: var(--ink-2); font-size: 14px; max-width: 60ch; display: grid; gap: 3px; }
   .step-act { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
   .ref { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-2); font-weight: 500; }
   .ref .input { width: 120px; height: 44px; font-family: var(--display); font-size: 22px; font-weight: 700; }
@@ -2056,6 +2057,7 @@ async function renderDecode() {
     bindDecode([]); return;
   }
   const d = dv.data, rows = rs.data || [], t = tl.data?.[0] || {};
+  dec.mode = d.mode;
   const latestStep = {};
   for (const r of rows) latestStep[r.step_key] = r;            // dernière tentative de chaque étape
   const active = rows.find((r) => r.state === 'recording' || r.state === 'stopping');
@@ -2097,14 +2099,14 @@ async function renderDecode() {
       const se = r.summary?.series;
       const gpsPts = se ? se.v.filter((v) => v >= 0).length : 0;
       actions = `${refInput}<span class="muted small">${se ? `${fmt(r.frames || 0)} points, dont ${fmt(gpsPts)} avec le GPS${gpsPts < 20 ? '. Pas assez de GPS : refais-la en extérieur' : ''}` : `${fmt(r.frames || 0)} trames, ${n} messages${r.summary?.overflow ? '. Trop de messages différents, certains ont été ignorés' : ''}${!r.frames ? '. Aucune trame reçue' : ''}`}</span>
-        <button class="btn line" data-dx="start" data-key="${tpl.key}" ${active || !sniff ? 'disabled' : ''}>Refaire</button>`;
+        <button class="btn line" data-dx="start" data-key="${tpl.key}" ${active || (!sniff && !tpl.auto) ? 'disabled' : ''}>Refaire</button>`;
     } else {
-      actions = `${refInput}<button class="btn buoy" data-dx="start" data-key="${tpl.key}" ${active || !sniff ? 'disabled' : ''}>Démarrer</button><span class="muted small">${tpl.series ? "2 à 3 min, en roulant" : `Environ ${tpl.secs} s`}</span>`;
+      actions = `${refInput}<button class="btn buoy" data-dx="start" data-key="${tpl.key}" ${active || (!sniff && !tpl.auto) ? 'disabled' : ''}>Démarrer</button><span class="muted small">${tpl.hint || (tpl.series ? '2 à 3 min, en roulant' : `Environ ${tpl.secs} s`)}</span>`;
     }
     const cls = state === 'recording' || state === 'stopping' ? 'rec' : state === 'done' ? 'done' : '';
     return `<li class="step ${cls}">
       <div class="ring"><svg viewBox="0 0 44 44"><circle class="bg" cx="22" cy="22" r="20"/>${cls === 'rec' ? `<circle class="pr" cx="22" cy="22" r="20" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - prog)).toFixed(1)}"/>` : ''}</svg><b>${state === 'done' ? '✓' : i + 1}</b></div>
-      <div class="step-card"><h4>${esc(tpl.label)}<span class="st">${st}</span></h4><p>${esc(tpl.help)}</p><div class="step-act">${actions}</div></div></li>`;
+      <div class="step-card"><h4>${esc(tpl.label)}<span class="st">${st}</span></h4><p>${esc(tpl.help)}</p>${tpl.list ? `<ol class="todo">${tpl.list.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}<div class="step-act">${actions}</div></div></li>`;
   }).join('');
 
   // Analyse : seulement avec les étapes terminées et les valeurs saisies.
@@ -2176,6 +2178,10 @@ async function onDecode(ds) {
     } else if (act === 'start') {
       const tpl = DX.STEPS.find((s) => s.key === ds.key);
       const v = dec.refs[tpl.key];
+      if (tpl.auto && dec.mode !== 'sniffer') {   // séance lancée d'un clic : passage en sniffer compris
+        await db.from('devices').update({ mode: 'sniffer' }).eq('id', dec.id);
+        dec.mode = 'sniffer';
+      }
       const { error } = await db.from('decode_steps').insert({
         device_id: dec.id, step_key: tpl.key, label: tpl.label, ref_kind: tpl.ref,
         ref_value: v === '' || v === undefined ? null : v, state: 'recording', started_at: new Date().toISOString(),

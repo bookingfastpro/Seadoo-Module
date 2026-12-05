@@ -337,6 +337,7 @@ static float *serSpeed = nullptr;      // vitesse GPS (km/h), -1 sans position
 static uint32_t *serTime = nullptr;    // ms depuis le debut de la balade
 static int serCols = 0, serN = 0, serMax = 0;
 static uint32_t serStartMs = 0;
+static int serEvery = 1, serSkip = 0;  // 1 point garde sur serEvery (1 s, puis 2 s, 4 s...)
 
 static void serTrack(const twai_message_t &m) {   // sous capMux
   int i = 0;
@@ -358,6 +359,7 @@ static void serStop() {
   free(serBuf); free(serSpeed); free(serTime);
   serBuf = nullptr; serSpeed = nullptr; serTime = nullptr;
   serCols = serN = serMax = 0;
+  serEvery = 1; serSkip = 0;
 }
 
 static void serStart() {
@@ -388,7 +390,21 @@ static void serSample(float speedKmh) {
       return;
     }
   }
-  if (serN >= serMax) return;          // memoire pleine : on garde les premiers points
+  if (++serSkip < serEvery) return;
+  serSkip = 0;
+  if (serN >= serMax) {
+    // Memoire pleine (sortie longue) : on garde un point sur deux et on espace les
+    // suivants. La sortie entiere reste couverte, avec moins de points par minute.
+    int k = 0;
+    for (int j = 0; j < serN; j += 2, k++) {
+      memmove(serBuf + (size_t)k * serCols * 8, serBuf + (size_t)j * serCols * 8, (size_t)serCols * 8);
+      serSpeed[k] = serSpeed[j];
+      serTime[k] = serTime[j];
+    }
+    serN = k;
+    serEvery *= 2;
+    Serial.printf("# Balade : memoire pleine, un point toutes les %d s\n", serEvery);
+  }
   portENTER_CRITICAL(&capMux);
   for (int i = 0; i < serCols; i++) memcpy(serBuf + ((size_t)serN * serCols + i) * 8, serIds[i].last, 8);
   portEXIT_CRITICAL(&capMux);

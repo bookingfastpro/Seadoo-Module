@@ -209,7 +209,7 @@ Deno.serve(async (req) => {
   // Assistant de decodage : resume d'une etape terminee (pas un point de suivi).
   const cr = p.capture_result as Record<string, unknown> | undefined;
   if (cr && typeof cr === "object" && typeof cr.step === "string") {
-    await supabase.from("decode_steps").update({
+    const { data: done } = await supabase.from("decode_steps").update({
       state: "done",
       ended_at: new Date().toISOString(),
       frames: num(cr.frames),
@@ -219,7 +219,12 @@ Deno.serve(async (req) => {
         // Balade libre : serie temporelle (vitesse GPS + octets qui bougent), un point par seconde.
         series: cr.series && typeof cr.series === "object" ? cr.series : null,
       },
-    }).eq("id", cr.step).eq("device_id", dev.id);
+    }).eq("id", cr.step).eq("device_id", dev.id).select("step_key").maybeSingle();
+    // Sortie en mer lancee d'un clic : le boitier repasse seul en suivi (antivol, balades).
+    if (done?.step_key === "sea") {
+      await supabase.from("devices").update({ mode: "tracker" }).eq("id", dev.id);
+      dev.mode = "tracker";
+    }
     return reply(await commands(dev));
   }
 
@@ -439,14 +444,16 @@ async function commands(dev: Record<string, any>, sigVer?: unknown, fw?: unknown
       fw !== dev.fw_target) {
     out.ota = { v: dev.fw_target, size: dev.fw_size, sum: dev.fw_sum };
   }
-  // Assistant de decodage ouvert : contact toutes les 5 s et consigne de capture.
-  if (dev.decode_active) {
-    out.poll_s = 5;
-    const { data: step } = await supabase.from("decode_steps").select("id,state,step_key")
-      .eq("device_id", dev.id).in("state", ["recording", "stopping"])
-      .order("started_at", { ascending: false }).limit(1).maybeSingle();
+  // Consigne de capture : envoyee tant qu'une etape est en cours, meme si l'assistant
+  // a ete ferme sur le telephone (sortie en mer : le telephone reste dans la poche).
+  // Assistant ouvert : contact toutes les 5 s ; ferme pendant une etape : toutes les 15 s.
+  const { data: step } = await supabase.from("decode_steps").select("id,state,step_key")
+    .eq("device_id", dev.id).in("state", ["recording", "stopping"])
+    .order("started_at", { ascending: false }).limit(1).maybeSingle();
+  if (dev.decode_active || step) {
+    out.poll_s = dev.decode_active ? 5 : 15;
     out.capture = step
-      ? { step: step.id, rec: step.state === "recording", series: step.step_key === "ride" }
+      ? { step: step.id, rec: step.state === "recording", series: step.step_key === "ride" || step.step_key === "sea" }
       : { step: "", rec: false };
   } else {
     out.poll_s = 60;
