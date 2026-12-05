@@ -3,7 +3,7 @@
 ![Ouvert](apercu_v3_ouvert.png)
 ![Fermé](apercu_v3_ferme.png)
 
-- `boitier_v3_fond.stl` : 126,5 × 122,8 × 43,8 mm ; `boitier_v3_couvercle.stl` : 6,8 mm (fermé ≈ 47,6 mm)
+- `boitier_v3_fond.stl` : 109,4 × 119,5 × 43,8 mm ; `boitier_v3_couvercle.stl` : 6,0 mm (fermé ≈ 46,8 mm), version compacte : plus de zone USB, la carte se flashe avant montage
 - JLC3DP, nylon PA12 MJF teinté noir. `python3 boitier_v3.py` régénère et vérifie les collisions.
 
 ## Embase DT13-6P (TE, coudée, soudée sur la carte, repère J7)

@@ -6,8 +6,8 @@ Génère :  python3 boitier_v3.py   ->  boitier_v3_fond.stl, boitier_v3_couvercl
 Dépendances : pip install manifold3d trimesh numpy matplotlib
 
 Repère intérieur (vue de dessus, mm) :
-  X 0..ZC        zone libre devant l'USB-C (câble coudé, couvercle ouvert), buzzer Ø12 sur la paroi X=0
-  X ZC..L        carte v1.2, vissée sur 4 plots (vis plastique Ø2,9) + tenue par l'embase DT13-6P
+  X 0..L         carte v1.2 (à 0,5 mm des parois), buzzer Ø12 sur la paroi droite ; USB-C flashé avant montage
+                 carte v1.2, vissée sur 4 plots (vis plastique Ø2,9) + tenue par l'embase DT13-6P
   Y 0            paroi avant : l'embase DT13-6P (soudée sur la carte) la traverse, collerette serrée dedans
   Z 0            dessous du fond
 Fabrication prévue : JLC3DP, nylon PA12 (MJF), inserts M3 thermo dans les 4 colonnes du couvercle.
@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PCB_X0, PCB_X1, PCB_Y0, PCB_Y1 = 0.0, 90.0, -7.8, 93.0
 PCB_HOLES = [(86.0, 71.6), (86.0, -3.9), (44.0, -3.9), (86.0, 89.2)]
 PCB_T = 1.6
-GAP = 0.75                               # jeu carte / parois (sauf la paroi de l'embase)
+GAP = 0.9                                # jeu carte / parois (sauf la paroi de l'embase)
 # Embase DT13-6P (modèle 3D TE) : axe à 17,86 au-dessus de la carte, face d'appui de la collerette 0,39 au-delà
 # du bord de carte. On la place 0,15 mm « dans » la paroi pour comprimer la collerette caoutchouc.
 DT_XC = 24.0 - 2.04                      # x carte de l'origine x de l'embase
@@ -38,7 +38,7 @@ DT_SCREW_X, DT_SCREW_D = (-15.94, 16.95), 3.94     # 2 vis #6 Plastite par l'ext
 DT_FLANGE_X, DT_FLANGE_Y = (-20.89, 21.91), 17.63  # collerette : x repère embase, ±y autour de l'axe
 DT_WALL = 2.5                            # paroi amincie autour de l'embase (dépassement du nez pour la fiche DT06)
 
-ZC = 14.0                                # zone libre à gauche de la carte (fiche USB-C coudée)
+ZC = 0.0                                 # pas de zone USB : on flashe la carte avant de la monter (version compacte)
 L = ZC + (PCB_X1 - PCB_X0) + 2 * GAP     # 105,5 : longueur intérieure
 W = (PCB_Y1 - PCB_Y0) + GAP + GAP_DT     # 101,8 : largeur intérieure
 STANDOFF = 4.0                           # dessous de carte à 4 mm du fond intérieur
@@ -53,20 +53,20 @@ GROOVE_W, GROOVE_D = 2.0, 1.1
 # Couvercle : 4 vis M3 × 10 dans des inserts thermo M3 (trou Ø4,0 × 7 : inserts courants type Ruthex M3 × 5,7,
 # ou insert JLC3DP « TTH-M3*6.25 » qui demande le même trou)
 INSERT_D, INSERT_DEPTH = 4.0, 7.0
-COL_D = 10.0
+COL_D = 8.0
 SCREW_D = 3.4
 COL_R = R_IN + WALL / 2 + GROOVE_W / 2 + 0.8 + COL_D / 2
 
-LID_T = 2.8
+LID_T = 2.4
 LIP_T, LIP_H, LIP_GAP = 1.4, 3.0, 0.35
 
-BUZ_D, BUZ_Y, BUZ_Z, BUZ_MEMBRANE = 12.0, 70.0, FLOOR + 16.0, 1.3
+BUZ_D, BUZ_Y, BUZ_Z, BUZ_MEMBRANE = 12.0, 73.0, FLOOR + 17.0, 1.3   # paroi droite (X = L)
 
 # GPS : patch céramique 25 × 25 collé sous le couvercle, au-dessus du modem (loin de J1)
 GPS_PATCH, GPS_CX, GPS_CY = 25.5, 74.0, 30.0
 
 BOTTOM_CHAMFER, LID_EDGE_CHAMFER = 1.6, 1.2
-PANEL_INSET, PANEL_H = 6.0, 1.0
+PANEL_INSET, PANEL_H = 6.0, 0.6
 BRAND, BRAND_H = "NAUTIX", 12.0
 SIGN, SIGN_H = "by WinO", 4.8
 ENGRAVE_D = 0.6
@@ -178,11 +178,11 @@ def make_base():
         hx = at(dt_to_box(sx), 0)[0]
         body -= cyl(WALL + 4, DT_SCREW_D).rotate((90, 0, 0)).translate((hx, -W / 2 + 1, z))
 
-    # buzzer : logement sur la paroi X=0 + membrane amincie
-    x, y, z = at(0, BUZ_Y, BUZ_Z)
-    holder = (cyl(9, BUZ_D + 3.2) - cyl(10, BUZ_D + 0.4).translate((0, 0, -0.5))).rotate((0, 90, 0))
+    # buzzer : logement sur la paroi droite X=L + membrane amincie
+    x, y, z = at(L, BUZ_Y, BUZ_Z)
+    holder = (cyl(9, BUZ_D + 3.2) - cyl(10, BUZ_D + 0.4).translate((0, 0, -0.5))).rotate((0, -90, 0))
     body += holder.translate((x, y, z))
-    body -= cyl(WALL - BUZ_MEMBRANE + 0.01, BUZ_D - 2).rotate((0, 90, 0)).translate((x - WALL - 0.01, y, z))
+    body -= cyl(WALL - BUZ_MEMBRANE + 0.01, BUZ_D - 2).rotate((0, 90, 0)).translate((x + BUZ_MEMBRANE, y, z))
 
     # deux lignes décoratives sur les grandes faces
     for zg in (10.0, 15.0):
@@ -265,12 +265,7 @@ def check(base, lid_in_place):
     assert (fl ^ base).volume() < 0.5, f"collerette DT13 dans le fond ou les parois ({(fl ^ base).volume():.2f})"
     assert (fl ^ lid_in_place).volume() < 0.01, "collerette DT13 contre le couvercle"
     nut = fl
-    # fiche USB-C coudée devant J4 : 12 mm de long, 9 × 7 de section
-    j4 = [r for r in json.load(open(os.path.join(HERE, "composants.json"))) if r[0] == "J4"][0]
-    ux, uy = pcb_to_box(j4[1], (j4[2] + j4[4]) / 2)
-    plug = box(12, 9, 7).translate(at(ux - 12.5, uy - 4.5, FLOOR + STANDOFF + PCB_T - 2))
-    assert (plug ^ base).volume() < 0.01 and (plug ^ nut).volume() < 0.01, "pas la place pour la fiche USB-C"
-    print("contrôles OK : carte, composants, embase DT13-6P, fiche USB-C")
+    print("contrôles OK : carte, composants, embase DT13-6P, buzzer")
 
 
 def export(man, path):
