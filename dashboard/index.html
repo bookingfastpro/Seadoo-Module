@@ -59,45 +59,97 @@
   .nav-links a:hover { color: var(--ink); }
   .nav .btn { min-height: 44px; padding: 0 16px; font-size: 15px; }
 
-  /* ---------- Accueil : texte + aperçu de l'application ---------- */
-  .hero { position: relative; overflow: hidden; padding: 56px 0 80px; }
-  .hero .chart { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5; pointer-events: none; }
-  .hero .wrap { position: relative; display: grid; grid-template-columns: 1.05fr .95fr; gap: 48px; align-items: center; }
-  .hero h1 { font-size: clamp(56px, 7.6vw, 104px); text-wrap: balance; }
-  .hero h1 em { font-style: normal; color: var(--buoy-deep); }
-  .hero .lead { margin-top: 22px; }
-  .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
-  .audience { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+  /* ---------- Accueil : annonce du lancement + scene vivante ---------- */
+  .hero { position: relative; overflow: hidden; padding: 64px 0 120px; isolation: isolate; }
+  .hero .chart { position: absolute; inset: -40px -10%; width: 120%; height: calc(100% + 80px); opacity: .55; pointer-events: none; animation: drift 26s ease-in-out infinite alternate; }
+  .hero .glow { position: absolute; z-index: -1; width: 720px; height: 720px; right: -160px; top: -120px; border-radius: 50%;
+                background: radial-gradient(closest-side, rgba(255, 180, 0, .22), rgba(255, 180, 0, 0)); filter: blur(10px); animation: breathe 7s ease-in-out infinite; }
+  .hero .glow.b { left: -260px; top: 260px; right: auto; width: 620px; height: 620px; background: radial-gradient(closest-side, rgba(11, 122, 140, .18), rgba(11, 122, 140, 0)); animation-delay: -3s; }
+  .hero .waves { position: absolute; left: 0; right: 0; bottom: -2px; height: 110px; pointer-events: none; }
+  .hero .waves svg { position: absolute; bottom: 0; width: 200%; height: 100%; }
+  .hero .waves .w1 { animation: swell 16s linear infinite; opacity: .55; }
+  .hero .waves .w2 { animation: swell 11s linear infinite reverse; opacity: .8; }
+  .hero > .wrap { position: relative; display: grid; grid-template-columns: 1.02fr .98fr; gap: 52px; align-items: center; }
+
+  /* Annonce du lancement */
+  .launch { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px 8px 10px; border-radius: 99px;
+            background: var(--ink); color: var(--foam); text-decoration: none; font-size: 14.5px; box-shadow: 0 10px 30px -12px rgba(14, 42, 59, .6);
+            animation: pop .8s var(--ease) both .05s; }
+  .launch b { font-weight: 700; color: var(--buoy); letter-spacing: .02em; }
+  .launch span:last-child { color: #C7D6DE; }
+  .launch .ldot { position: relative; width: 22px; height: 22px; display: grid; place-items: center; }
+  .launch .ldot::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--buoy); box-shadow: 0 0 12px var(--buoy); }
+  .launch .ldot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--buoy); animation: ping 1.8s var(--ease) infinite; }
+  .launch::after { content: ''; position: absolute; top: 0; bottom: 0; width: 60px; left: -80px; transform: skewX(-20deg);
+                   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .28), transparent); animation: sheen 4.5s ease-in-out infinite 1.2s; }
+  .launch .arr { display: inline-block; transition: transform .3s var(--ease); }
+  .launch:hover .arr { transform: translateX(4px); }
+
+  .hero h1 { font-size: clamp(60px, 8vw, 112px); margin-top: 22px; }
+  .hero h1 .w { display: inline-block; animation: word .9s var(--ease) both; }
+  .hero h1 .w:nth-child(1) { animation-delay: .15s; } .hero h1 .w:nth-child(2) { animation-delay: .27s; }
+  .hero h1 .w:nth-child(3) { animation-delay: .39s; } .hero h1 .w:nth-child(4) { animation-delay: .51s; } .hero h1 .w:nth-child(5) { animation-delay: .63s; }
+  .hero h1 em { font-style: normal; color: transparent; background: linear-gradient(100deg, var(--buoy-deep) 20%, var(--buoy) 45%, #FFD66B 50%, var(--buoy) 55%, var(--buoy-deep) 80%);
+                background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; animation: word .9s var(--ease) both .39s, shimmer 5s linear infinite 1.4s; }
+  .hero .lead { margin-top: 22px; animation: rise .9s var(--ease) both .75s; }
+  .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; animation: rise .9s var(--ease) both .9s; }
+  .hero-cta .btn.buoy { position: relative; box-shadow: 0 12px 30px -12px rgba(184, 127, 0, .8); }
+  .hero-cta .btn.buoy:hover { transform: translateY(-2px); }
+  .audience { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; animation: rise .9s var(--ease) both 1.05s; }
   .tag { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 99px; background: var(--surface); font-size: 14px; font-weight: 600; color: var(--ink-2); }
   .tag i { width: 8px; height: 8px; border-radius: 50%; background: var(--starboard); }
 
-  /* Aperçu : la vraie interface, en miniature */
-  .preview { position: relative; height: 520px; border-radius: 26px; background: #CFE0E3; box-shadow: var(--shadow); overflow: hidden; animation: rise .9s var(--ease) both .15s; }
-  .preview .sea { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .pv-marker { position: absolute; left: 62%; top: 38%; }
-  .pv-dot { position: absolute; width: 26px; height: 26px; margin: -13px; border-radius: 50%; background: var(--buoy); border: 3.5px solid var(--ink); box-shadow: 0 4px 12px rgba(14, 42, 59, .35); }
-  .pv-pulse { position: absolute; width: 26px; height: 26px; margin: -13px; border-radius: 50%; border: 2px solid var(--buoy-deep); animation: sonar 2.4s var(--ease) infinite; }
-  .pv-pulse.b { animation-delay: 1.2s; }
-  .pv-name { position: absolute; top: 20px; left: 0; transform: translateX(-50%); font: 700 15px/1 var(--display); background: var(--ink); color: var(--foam); padding: 5px 9px 4px; border-radius: 6px; white-space: nowrap; }
-  .pv-zone { position: absolute; left: 62%; top: 38%; width: 330px; height: 330px; margin: -165px; border-radius: 50%; border: 2px dashed var(--ink); opacity: .55; }
-  .pv-panel { position: absolute; left: 18px; bottom: 18px; width: 260px; background: var(--surface); border-radius: 20px; padding: 18px; box-shadow: var(--shadow); animation: rise .9s var(--ease) both .45s; }
-  .pv-panel h3 { font-size: 30px; }
-  .pv-chips { display: flex; gap: 6px; margin: 8px 0 12px; }
+  /* Scene : le jet-ski trace sa route, entre dans une zone interdite, l'alerte tombe */
+  .scene-wrap { perspective: 1200px; animation: rise 1s var(--ease) both .3s; }
+  .scene { position: relative; height: 540px; border-radius: 28px; background: #CFE0E3; box-shadow: var(--shadow), 0 0 0 1px rgba(14, 42, 59, .06);
+           overflow: hidden; transform-style: preserve-3d; transition: transform .6s var(--ease); will-change: transform; }
+  .scene svg.map { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .scene .contours { animation: drift 18s ease-in-out infinite alternate; }
+  .scene .zone { fill: rgba(211, 58, 44, .1); stroke: var(--port); stroke-width: 2.5; stroke-dasharray: 8 7; transition: fill .4s, stroke-width .4s; }
+  .scene .zone.hot { fill: rgba(211, 58, 44, .3); stroke-width: 4; animation: zonepulse 1s ease-in-out infinite; }
+  .scene .zlabel { font: 700 15px var(--display); fill: var(--port); letter-spacing: .04em; }
+  .scene .home { fill: rgba(11, 122, 140, .12); stroke: var(--lagoon); stroke-width: 2; }
+  .scene .trail { fill: none; stroke: var(--lagoon); stroke-width: 5; stroke-linecap: round; }
+  .scene .trail-glow { fill: none; stroke: rgba(11, 122, 140, .25); stroke-width: 14; stroke-linecap: round; filter: blur(4px); }
+  .scene .jet path { fill: var(--buoy); stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
+  .scene .ring { fill: none; stroke: var(--buoy-deep); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: sonar 2.2s var(--ease) infinite; }
+  .scene .ring.b { animation-delay: 1.1s; }
+  .scene .wake { fill: none; stroke: #fff; stroke-width: 2; opacity: .7; }
+  .sc-panel { position: absolute; left: 18px; bottom: 18px; width: 268px; background: rgba(249, 251, 250, .96); border-radius: 20px; padding: 16px 18px; box-shadow: var(--shadow);
+              transform: translateZ(40px); animation: rise .9s var(--ease) both .8s; }
+  .sc-panel h3 { font-size: 30px; }
+  .sc-chips { display: flex; gap: 6px; margin: 8px 0 10px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; background: #E3ECEA; white-space: nowrap; }
-  .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--starboard); }
-  .pv-console { display: grid; grid-template-columns: 1fr auto; align-items: end; }
-  .pv-console svg { width: 120px; }
-  .pv-console .track { fill: none; stroke: #DCE6E3; stroke-width: 14; stroke-linecap: round; }
-  .pv-console .fill { fill: none; stroke: var(--ink); stroke-width: 14; stroke-linecap: round; stroke-dasharray: 251.3; stroke-dashoffset: 251.3; animation: needle 1.6s var(--ease) forwards .9s; }
-  .pv-speed { font: 800 58px/.85 var(--display); text-align: right; }
-  .pv-unit { font-size: 12px; font-weight: 600; color: var(--ink-2); }
-  .pv-alert { position: absolute; right: 18px; top: 18px; width: 250px; background: var(--ink); color: var(--foam); border-radius: 16px; padding: 14px 16px; box-shadow: var(--shadow); animation: drop .7s var(--ease) both 1.6s; }
-  .pv-alert b { display: block; font-weight: 600; }
-  .pv-alert small { color: #A9BFCB; font-size: 13px; }
-  @keyframes sonar { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(4.4); opacity: 0; } }
-  @keyframes rise { from { opacity: 0; transform: translateY(24px); } }
-  @keyframes drop { from { opacity: 0; transform: translateY(-16px); } }
-  @keyframes needle { to { stroke-dashoffset: 80; } }
+  .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--starboard); animation: blink 2s ease-in-out infinite; }
+  .sc-console { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 8px; }
+  .sc-console svg { width: 118px; }
+  .sc-console .track { fill: none; stroke: #DCE6E3; stroke-width: 14; stroke-linecap: round; }
+  .sc-console .fill { fill: none; stroke: var(--ink); stroke-width: 14; stroke-linecap: round; stroke-dasharray: 251.3; stroke-dashoffset: 251.3; }
+  .sc-console .fill.red { stroke: var(--port); }
+  .sc-rpm { font: 700 13px var(--text); color: var(--ink-2); margin-top: -2px; }
+  .sc-speed { font: 800 60px/.85 var(--display); text-align: right; font-variant-numeric: tabular-nums; }
+  .sc-unit { font-size: 12px; font-weight: 600; color: var(--ink-2); text-align: right; }
+  .sc-alert { position: absolute; right: 18px; top: 18px; width: 262px; background: var(--ink); color: var(--foam); border-radius: 16px; padding: 13px 15px 13px 46px;
+              box-shadow: var(--shadow); transform: translateZ(60px) translateY(-14px) scale(.96); opacity: 0; transition: opacity .35s var(--ease), transform .5s var(--ease); }
+  .sc-alert.show { opacity: 1; transform: translateZ(60px) translateY(0) scale(1); }
+  .sc-alert::before { content: ''; position: absolute; left: 15px; top: 15px; width: 20px; height: 20px; border-radius: 50%; background: var(--port);
+                      box-shadow: 0 0 0 0 rgba(211, 58, 44, .6); animation: alertping 1.4s ease-out infinite; }
+  .sc-alert b { display: block; font-weight: 600; line-height: 1.3; }
+  .sc-alert small { color: #A9BFCB; font-size: 13px; }
+
+  @keyframes sonar { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(4.2); opacity: 0; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(26px); } }
+  @keyframes pop { from { opacity: 0; transform: translateY(-10px) scale(.92); } }
+  @keyframes word { from { opacity: 0; transform: translateY(.45em) rotate(2deg); filter: blur(8px); } }
+  @keyframes shimmer { from { background-position: 150% 0; } to { background-position: -100% 0; } }
+  @keyframes sheen { 0%, 60% { left: -80px; } 100% { left: 110%; } }
+  @keyframes ping { 0% { transform: scale(.5); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
+  @keyframes drift { from { transform: translate3d(-2%, -1%, 0); } to { transform: translate3d(2%, 1.5%, 0); } }
+  @keyframes breathe { 0%, 100% { transform: scale(1); opacity: .9; } 50% { transform: scale(1.12); opacity: 1; } }
+  @keyframes swell { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  @keyframes blink { 50% { opacity: .35; } }
+  @keyframes zonepulse { 50% { fill: rgba(211, 58, 44, .42); } }
+  @keyframes alertping { 0% { box-shadow: 0 0 0 0 rgba(211, 58, 44, .6); } 100% { box-shadow: 0 0 0 12px rgba(211, 58, 44, 0); } }
 
   /* ---------- Sections ---------- */
   section { padding: 96px 0; scroll-margin-top: 72px; }
@@ -186,9 +238,11 @@
     .nav .wrap { justify-content: space-between; }
     .hero { padding: 28px 0 56px; }
     .hero .wrap { grid-template-columns: 1fr; gap: 36px; }
-    .preview { height: 440px; }
-    .pv-alert { width: 210px; right: 12px; top: 12px; }
-    .pv-panel { left: 12px; bottom: 12px; width: 230px; }
+    .hero { padding-bottom: 96px; }
+    .scene { height: 460px; }
+    .sc-alert { width: 222px; right: 12px; top: 12px; }
+    .sc-panel { left: 12px; bottom: 12px; width: 232px; }
+    .hero .glow { width: 460px; height: 460px; right: -200px; }
     section { padding: 72px 0; }
     .timeline { grid-template-columns: 1fr; gap: 26px; }
     .timeline li { padding: 0 0 0 66px; min-height: 48px; }
@@ -199,13 +253,15 @@
   }
   @media (max-width: 520px) {
     .row2 { grid-template-columns: 1fr; }
-    .pv-alert { display: none; }
+    .sc-alert { width: calc(100% - 24px); }
+    .launch { font-size: 13px; }
+    .launch span:last-child { display: none; }
     .hero-cta .btn { flex: 1; }
   }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     *, *::before, *::after { animation: none !important; transition: none !important; }
-    .pv-console .fill { stroke-dashoffset: 80; }
+    .hero .waves, .hero .glow { display: none; }
   }
 </style>
 </head>
@@ -227,6 +283,7 @@
 <main>
   <!-- Accueil -->
   <div class="hero">
+    <div class="glow" aria-hidden="true"></div><div class="glow b" aria-hidden="true"></div>
     <svg class="chart" viewBox="0 0 1200 700" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <g fill="none" stroke="#B9CDCA" stroke-width="1.5">
         <path d="M-20 140 C180 90 330 200 540 150 S900 70 1220 140"/><path d="M-20 210 C190 160 340 270 550 220 S910 140 1220 210"/>
@@ -236,35 +293,53 @@
     </svg>
     <div class="wrap">
       <div>
-        <h1>Ton jet-ski, <em>toujours</em> en vue.</h1>
+        <a class="launch" href="#contact"><span class="ldot" aria-hidden="true"></span><b>Lancement bientôt</b><span>Rejoins la liste d'attente <span class="arr">→</span></span></a>
+        <h1><span class="w">Ton</span> <span class="w">jet-ski,</span> <em class="w">toujours</em> <span class="w">en</span> <span class="w">vue.</span></h1>
         <p class="lead">Un module par jet-ski, branché en deux minutes sur sa prise diagnostic. Position en direct, alertes, blocage du démarrage, données moteur et suivi des balades : tout se pilote depuis ton téléphone.</p>
         <div class="hero-cta">
-          <a class="btn buoy" href="#contact">Demander une démo</a>
+          <a class="btn buoy" href="#contact">Être prévenu du lancement</a>
           <a class="btn line" href="#fonctionnement">Comment ça marche</a>
         </div>
         <div class="audience"><span class="tag"><i></i>Loueurs de jet-skis</span><span class="tag"><i></i>Particuliers</span></div>
       </div>
 
-      <div class="preview" role="img" aria-label="Aperçu de l'application NautiX : un jet-ski en ligne sur la carte, une zone interdite, son régime et sa vitesse, et une alerte d'entrée dans la zone.">
-        <svg class="sea" viewBox="0 0 600 520" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <rect width="600" height="520" fill="#CFE0E3"/>
-          <path d="M0 0 H600 V120 C520 150 470 110 420 160 C370 210 300 180 250 230 C200 280 120 250 60 300 C30 325 10 340 0 345 Z" fill="#E4EBDF"/>
-          <path d="M600 330 C540 350 520 420 470 440 C430 460 400 500 380 520 H600 Z" fill="#E4EBDF"/>
-          <g fill="none" stroke="#B5CDD2" stroke-width="1.2"><path d="M0 395 C120 360 220 410 340 380 S520 330 600 360"/><path d="M0 450 C130 420 230 470 350 440 S530 390 600 420"/></g>
-          <path d="M200 400 C260 330 300 260 372 197" fill="none" stroke="#0B7A8C" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 9" opacity=".9"/>
-        </svg>
-        <div class="pv-zone" aria-hidden="true"></div>
-        <div class="pv-marker" aria-hidden="true"><span class="pv-pulse"></span><span class="pv-pulse b"></span><span class="pv-dot"></span><span class="pv-name">Jet 04</span></div>
-        <div class="pv-panel" aria-hidden="true">
-          <h3>Jet 04</h3>
-          <div class="pv-chips"><span class="chip"><i></i>En ligne</span><span class="chip"><i></i>Moteur allumé</span></div>
-          <div class="pv-console">
-            <svg viewBox="0 0 200 110"><path class="track" d="M20 100 A80 80 0 0 1 180 100"/><path class="fill" d="M20 100 A80 80 0 0 1 180 100"/></svg>
-            <div><div class="pv-speed">38</div><div class="pv-unit" style="text-align:right">km/h</div></div>
+      <div class="scene-wrap">
+        <div class="scene" id="scene" role="img" aria-label="Aperçu animé de l'application NautiX : un jet-ski trace sa route sur la carte, entre dans une zone interdite, et l'alerte s'affiche avec sa vitesse.">
+          <svg class="map" viewBox="0 0 600 540" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <rect width="600" height="540" fill="#CFE0E3"/>
+            <g class="contours" fill="none" stroke="#B5CDD2" stroke-width="1.2">
+              <path d="M-40 380 C80 345 200 400 330 370 S520 320 660 350"/><path d="M-40 430 C90 400 210 455 340 425 S530 375 660 405"/>
+              <path d="M-40 480 C100 450 220 505 350 475 S540 425 660 455"/><path d="M-40 330 C70 300 190 350 320 320 S510 270 660 300"/>
+            </g>
+            <path d="M0 0 H600 V96 C540 120 500 92 450 128 C400 164 340 140 296 182 C248 228 176 206 118 246 C76 274 30 286 0 290 Z" fill="#E4EBDF"/>
+            <path d="M600 360 C548 382 524 440 476 462 C438 480 410 514 392 540 H600 Z" fill="#E4EBDF"/>
+            <circle class="home" cx="498" cy="458" r="34"/>
+            <polygon class="zone" id="zone" points="352,236 418,170 500,196 486,282 396,298"/>
+            <text class="zlabel" x="398" y="246">ZONE INTERDITE</text>
+            <path id="route" d="M498 458 C440 456 372 440 352 392 S366 318 404 290 S446 252 458 226" fill="none" stroke="none"/>
+            <path class="trail-glow" id="trailGlow" d="M498 458 C440 456 372 440 352 392 S366 318 404 290 S446 252 458 226"/>
+            <path class="trail" id="trail" d="M498 458 C440 456 372 440 352 392 S366 318 404 290 S446 252 458 226"/>
+            <g class="jet" id="jet" transform="translate(498 458)">
+              <circle class="ring" r="12"/><circle class="ring b" r="12"/>
+              <path d="M21 0 L-13 -13 L-6 0 L-13 13 Z"/>
+            </g>
+          </svg>
+          <div class="sc-alert" id="scAlert"><b>Jet 04 est entré dans la zone interdite</b><small id="scAlertTxt">À 41 km/h, à l'instant</small></div>
+          <div class="sc-panel">
+            <h3>Jet 04</h3>
+            <div class="sc-chips"><span class="chip"><i></i>En ligne</span><span class="chip"><i></i>Moteur allumé</span></div>
+            <div class="sc-console">
+              <div><svg viewBox="0 0 200 110"><path class="track" d="M20 100 A80 80 0 0 1 180 100"/><path class="fill" id="scGauge" d="M20 100 A80 80 0 0 1 180 100"/></svg>
+                <div class="sc-rpm"><span id="scRpm">0</span> tr/min</div></div>
+              <div><div class="sc-speed" id="scSpeed">0</div><div class="sc-unit">km/h</div></div>
+            </div>
           </div>
         </div>
-        <div class="pv-alert" aria-hidden="true"><b>Jet 04 est entré dans la zone interdite « Plage »</b><small>À 38 km/h, il y a quelques secondes</small></div>
       </div>
+    </div>
+    <div class="waves" aria-hidden="true">
+      <svg class="w1" viewBox="0 0 2400 110" preserveAspectRatio="none"><path d="M0 60 C200 30 400 90 600 60 S1000 30 1200 60 S1600 90 1800 60 S2200 30 2400 60 V110 H0 Z" fill="#D8E5E2"/></svg>
+      <svg class="w2" viewBox="0 0 2400 110" preserveAspectRatio="none"><path d="M0 75 C150 55 350 100 600 75 S1050 50 1200 75 S1650 100 1800 75 S2250 50 2400 75 V110 H0 Z" fill="#E9F0EE"/></svg>
     </div>
   </div>
 
@@ -418,6 +493,67 @@
   // Barre du haut : filet quand on fait défiler.
   const nav = document.getElementById('nav');
   addEventListener('scroll', () => nav.classList.toggle('scrolled', scrollY > 8), { passive: true });
+
+  // ---------- Scene de l'accueil ----------
+  // Une boucle de 11 s : le jet-ski trace sa route depuis son ponton, entre dans la zone
+  // interdite (elle s'allume, l'alerte tombe), puis la scene recommence.
+  (() => {
+    const route = document.getElementById('route');
+    if (!route) return;
+    const jet = document.getElementById('jet'), trail = document.getElementById('trail'), glow = document.getElementById('trailGlow');
+    const zone = document.getElementById('zone'), alertEl = document.getElementById('scAlert'), alertTxt = document.getElementById('scAlertTxt');
+    const speedEl = document.getElementById('scSpeed'), rpmEl = document.getElementById('scRpm'), gauge = document.getElementById('scGauge');
+    const scene = document.getElementById('scene');
+    const L = route.getTotalLength(), LOOP = 11000, RUN = 0.78;
+    const pts = zone.getAttribute('points').trim().split(/\s+/).map((x) => x.split(',').map(Number));
+    const inside = (x, y) => {
+      let c = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [xi, yi] = pts[i], [xj, yj] = pts[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+      }
+      return c;
+    };
+    for (const el of [trail, glow]) { el.style.strokeDasharray = L; }
+    let entered = false, start = performance.now(), loop = true;
+    const frame = (t) => {
+      let u = ((t - start) % LOOP) / LOOP;
+      const p = Math.min(u / RUN, 1);                       // avance le long de la route
+      const fade = u > 0.94 ? 1 - (u - 0.94) / 0.06 : 1;    // fondu avant de recommencer
+      const d = p * L, a = route.getPointAtLength(d), b = route.getPointAtLength(Math.min(L, d + 1));
+      const ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+      jet.setAttribute('transform', `translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) rotate(${ang.toFixed(1)})`);
+      jet.style.opacity = fade;
+      for (const el of [trail, glow]) { el.style.strokeDashoffset = (L - d).toFixed(1); el.style.opacity = fade; }
+      const moving = p < 1;
+      const v = moving ? Math.round(14 + 38 * Math.sin(Math.min(p * 1.15, 1) * Math.PI * 0.92)) : 0;
+      const rpm = moving ? Math.round((1800 + 5600 * (v / 52)) / 10) * 10 : 1500;
+      speedEl.textContent = v;
+      rpmEl.textContent = rpm.toLocaleString('fr-FR');
+      gauge.style.strokeDashoffset = (251.3 * (1 - Math.min(rpm / 8000, 1))).toFixed(1);
+      gauge.classList.toggle('red', rpm > 6800);
+      const isIn = moving && inside(a.x, a.y);
+      if (isIn && !entered) { entered = true; alertTxt.textContent = `À ${v} km/h, à l'instant`; }
+      if (u < 0.02) entered = false;
+      zone.classList.toggle('hot', entered && u < 0.94);
+      alertEl.classList.toggle('show', entered && u < 0.94);
+      if (loop) requestAnimationFrame(frame);
+    };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      loop = false; start = performance.now() - LOOP * 0.6; frame(performance.now()); return;   // image fixe : alerte affichee
+    }
+    requestAnimationFrame(frame);
+    // Legere inclinaison de la scene qui suit la souris (ordinateur)
+    if (matchMedia('(pointer: fine)').matches) {
+      const hero = document.querySelector('.hero');
+      hero.addEventListener('pointermove', (e) => {
+        const r = scene.getBoundingClientRect();
+        const x = (e.clientX - (r.left + r.width / 2)) / innerWidth, y = (e.clientY - (r.top + r.height / 2)) / innerHeight;
+        scene.style.transform = `rotateY(${(x * 8).toFixed(2)}deg) rotateX(${(-y * 8).toFixed(2)}deg)`;
+      });
+      hero.addEventListener('pointerleave', () => { scene.style.transform = ''; });
+    }
+  })();
 
   // Formulaire de contact : enregistré dans la table « leads » (écriture seule pour les visiteurs).
   const form = document.getElementById('leadForm'), msg = document.getElementById('formMsg');
