@@ -1,12 +1,12 @@
 #!/usr/bin/python3
-"""Carte NAUTIX v1.3 en 3D (GLB) : textures cuivre/vernis/sérigraphie depuis KiCad, modèles 3D KiCad officiels
+"""Carte NAUTIX v1.4 en 3D (GLB) : textures cuivre/vernis/sérigraphie depuis KiCad, modèles 3D KiCad officiels
 (STEP -> GLB via cascadio) placés aux positions des empreintes, modèles simplifiés pour les pièces spécifiques."""
 import io, os, re, subprocess, math, json, base64
 import numpy as np, trimesh, cairosvg
 from PIL import Image, ImageDraw, ImageFilter
 import pcbnew
 
-BRD = "/home/claude/pcb/nautix/NAUTIX_v1.3.kicad_pcb"
+BRD = "/home/claude/pcb/nautix/NAUTIX_v1.4.kicad_pcb"
 GLB = "/tmp/k3dglb"
 OUT = "/home/claude/viewer3d"
 X0, Y0, X1, Y1 = 0.0, -7.8, 90.0, 93.0
@@ -199,6 +199,15 @@ nose = rbox(24.6, 21.3, 16.0, 6.2)
 nose.apply_transform(trimesh.transformations.rotation_matrix(math.radians(90), [1, 0, 0]))
 nose.apply_translation([xc + 0.505, -(93.39), axis])
 add_mesh(nose, "J7_nez", greyplast)
+# AE1 antenne 4G ADCH002 (céramique sur FR4 bleu) ; AE2 patch GPS 18 x 18 x 4 (céramique + électrode argent)
+M = fpM("AE1")
+add_mesh(rbox(23.0, 3.5, 1.6, 0.2), "AE1_corps", pbr([30, 90, 170], 0.0, 0.5), M)
+for lx in (-10.4, -0.1, 2.6, 5.3, 10.4):
+    add_mesh(rbox(1.2, 3.52, 0.05), f"AE1_pad{lx}", pbr([205, 172, 95], 0.9, 0.3), M @ trimesh.transformations.translation_matrix([lx, 0, 1.6]))
+M = fpM("AE2") @ trimesh.transformations.translation_matrix([0, -1.0, 0])
+add_mesh(rbox(18.0, 18.0, 4.0, 0.4), "AE2_ceramique", pbr([214, 190, 140], 0.0, 0.7), M)
+add_mesh(rbox(14.0, 14.0, 0.06, 0.6), "AE2_electrode", pbr([200, 202, 205], 0.9, 0.35), M @ trimesh.transformations.translation_matrix([0, 0, 4.0]))
+add_mesh(trimesh.creation.cylinder(radius=0.55, height=0.4, sections=20).apply_translation([0, 0, 4.25]), "AE2_picot", pbr([200, 202, 205], 0.9, 0.3), fpM("AE2"))
 print("modèles KiCad", n_ok, "| simplifiés", [r for r in custom if r[0] in "UJ"])
 
 glb = scene.export(file_type="glb")

@@ -6,7 +6,7 @@ Génère :  python3 boitier_v3.py   ->  boitier_v3_fond.stl, boitier_v3_couvercl
 Dépendances : pip install manifold3d trimesh numpy matplotlib
 
 Repère intérieur (vue de dessus, mm) :
-  X 0..L         carte v1.3 (à 0,9 mm des parois); USB-C vertical branchable couvercle ouvert
+  X 0..L         carte v1.4 (à 0,9 mm des parois); USB-C vertical branchable couvercle ouvert
                  carte v1.2, vissée sur 4 plots (vis plastique Ø2,9) + tenue par l'embase DT13-6P
   Y 0            paroi avant : l'embase DT13-6P (soudée sur la carte) la traverse, collerette serrée dedans
   Z 0            dessous du fond
@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # ---------------------------------------------------------------- PARAMÈTRES
 # Carte v1.2 (repère KiCad) : x 0..90, y -7,8..93,0 ; trous M3 ; embase J7 au bord du bas (y = 93)
 PCB_X0, PCB_X1, PCB_Y0, PCB_Y1 = 0.0, 90.0, -7.8, 93.0
-PCB_HOLES = [(86.0, 71.6), (86.0, -3.9), (44.0, -3.9), (86.0, 89.2)]
+PCB_HOLES = [(86.0, 71.6), (86.0, -3.9), (42.0, -3.9), (86.0, 89.2)]
 PCB_T = 1.6
 GAP = 0.9                                # jeu carte / parois (sauf la paroi de l'embase)
 # Embase DT13-6P (modèle 3D TE) : axe à 17,86 au-dessus de la carte, face d'appui de la collerette 0,39 au-delà
@@ -38,7 +38,7 @@ DT_SCREW_X, DT_SCREW_D = (-15.94, 16.95), 3.94     # 2 vis #6 Plastite par l'ext
 DT_FLANGE_X, DT_FLANGE_Y = (-20.89, 21.91), 17.63  # collerette : x repère embase, ±y autour de l'axe
 DT_WALL = 2.5                            # paroi amincie autour de l'embase (dépassement du nez pour la fiche DT06)
 
-ZC = 0.0                                 # USB-C vertical (carte v1.3) : on branche par le dessus, couvercle ouvert
+ZC = 0.0                                 # USB-C vertical (carte v1.4) : on branche par le dessus, couvercle ouvert
 L = ZC + (PCB_X1 - PCB_X0) + 2 * GAP     # 105,5 : longueur intérieure
 W = (PCB_Y1 - PCB_Y0) + GAP + GAP_DT     # 101,8 : largeur intérieure
 STANDOFF = 4.0                           # dessous de carte à 4 mm du fond intérieur

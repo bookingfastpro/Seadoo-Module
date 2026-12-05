@@ -42,3 +42,10 @@ Même brochage que la prise diagnostic BRP : le câble Y se branche directement 
 ## Carte v1.3 : USB-C vertical
 
 Le USB-C coudé (HRO TYPE-C-31-M-12) est remplacé par un USB-C vertical SHOU HAN TYPE-C 16PLT-H6.5 (LCSC C3151748), à (5 ; 43) sur la carte. On branche le câble par le dessus, couvercle ouvert (flash, config, logs). Le boîtier ne change pas ; `boitier_v3.py` contrôle en plus que la fiche (surmoulage 12,5 × 7) descend librement.
+
+
+## Carte v1.4 : antennes intégrées
+
+Antenne 4G MyAntenna ADCH002 (C22467621) soudée au bord droit avec sa zone sans cuivre (9 x 39,5 mm) et le réseau d'adaptation de la fiche technique (L2 22 nH, L3 2,2 nH, L4 4,3 nH, L5 18 nH, R30 0 R, C28 non monté). Patch GPS céramique 18 x 18 x 4 mm (C962215) en haut de la carte, alimenté par la face dessous. Plus de U.FL. Trou H4 décalé à x = 42 : le boîtier v3 suit (plot déplacé), il faut donc réimprimer le fond.
+
+Après réception : vérifier le ROS de l'antenne 4G (ou au minimum le RSSI, commande AT+CSQ) et ajuster L2 à L5 / C28 si besoin.

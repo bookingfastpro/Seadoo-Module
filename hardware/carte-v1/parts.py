@@ -43,13 +43,7 @@ add("C6", C0603, "33pF", "C1663", 63.0, 48.5, 90, {"1": "V3V8", "2": "GND"})
 add("C7", C0603, "1uF", "C15849", 43.0, 25.5, 90, {"1": "V1V8", "2": "GND"})
 
 # Antenne 4G : reseau en pi (0R + 2 emplacements NC) puis U.FL
-add("R1", R0603, "0R", "C21189", 81.5, 40.5, 0, {"1": "ANT_MAIN_M", "2": "ANT_MAIN"})
-add("C8", C0603, "NC", "", 80.0, 43.0, 90, {"1": "ANT_MAIN_M", "2": "GND"})
-add("C9", C0603, "NC", "", 83.0, 43.0, 90, {"1": "ANT_MAIN", "2": "GND"})
-add("J2", (KL + "Connector_Coaxial.pretty", "U.FL_Hirose_U.FL-R-SMT-1_Vertical"), "U.FL", "C88374", 86.5, 40.5, 180, {"1": "ANT_MAIN", "2": "GND"})
 # Antenne GPS
-add("R2", R0603, "0R", "C21189", 53.5, 10.5, 90, {"1": "ANT_GNSS_M", "2": "ANT_GNSS"})
-add("J3", (KL + "Connector_Coaxial.pretty", "U.FL_Hirose_U.FL-R-SMT-1_Vertical"), "U.FL", "C88374", 53.5, 5.0, 90, {"1": "ANT_GNSS", "2": "GND"})
 
 # Carte SIM (nano, GCT SIM8060) + resistances serie 22R + condo
 add("J6", (LOC, "GCT_SIM8060-6-0-14-00-A"), "Nano-SIM", "C2943124", 36.0, 40.5, 270,
@@ -167,3 +161,15 @@ add("Q4", SOT23, "MMBT3904", "C20526", 32.5, 26.5, 0, {"1": "BUZ_B", "2": "GND",
 add("R28", R0603, "1k", "C21190", 32.5, 23.0, 90, {"1": "IO19", "2": "BUZ_B"})
 add("TP5", TP, "BUZ+ (3V3)", "", 31.5, 30.5, 0, {"1": "V3V3"})
 add("TP6", TP, "BUZ-", "", 33.5, 30.5, 0, {"1": "BUZ_N"})
+
+
+# ---------------------------------------------------------------- v1.4 : antennes intégrées
+L0402 = (KL + "Inductor_SMD.pretty", "L_0402_1005Metric")
+add("AE1", (LOC, "ANT-SMD_L23.0-W3.5_ADCH002"), "ADCH002 4G", "C22467621", 87.85, 32.0, 270, {"1": "ANT_P1", "2": "ANT_P2", "3": "ANT_P3"})
+add("L2", L0402, "22nH", "C12670", 84.0, 31.9, 0, {"1": "ANT_NODE", "2": "ANT_P1"})
+add("L3", L0402, "2.2nH", "C86061", 84.0, 34.6, 0, {"1": "ANT_NODE", "2": "ANT_P2"})
+add("L4", L0402, "4.3nH", "C97999", 84.0, 37.3, 0, {"1": "ANT_NODE", "2": "ANT_P3"})
+add("L5", L0402, "18nH", "C86060", 81.4, 33.25, 0, {"1": "GND", "2": "ANT_NODE"})
+add("R30", (KL + "Resistor_SMD.pretty", "R_0402_1005Metric"), "0R", "C17168", 81.4, 36.0, 0, {"1": "ANT_MAIN_M", "2": "ANT_NODE"})
+add("C28", (KL + "Capacitor_SMD.pretty", "C_0402_1005Metric"), "NC", "", 79.52, 37.8, 0, {"1": "GND", "2": "ANT_MAIN_M"})
+add("AE2", (LOC, "GPS-ANT-TH_L18.0-W18.0"), "Patch GPS 18x18x4", "C962215", 54.8, 4.3, 180, {"1": "ANT_GNSS_M"})
