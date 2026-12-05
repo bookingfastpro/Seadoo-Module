@@ -6,7 +6,7 @@ Génère :  python3 boitier_v3.py   ->  boitier_v3_fond.stl, boitier_v3_couvercl
 Dépendances : pip install manifold3d trimesh numpy matplotlib
 
 Repère intérieur (vue de dessus, mm) :
-  X 0..L         carte v1.2 (à 0,5 mm des parois), buzzer Ø12 sur la paroi droite ; USB-C flashé avant montage
+  X 0..L         carte v1.2 (à 0,5 mm des parois); USB-C flashé avant montage
                  carte v1.2, vissée sur 4 plots (vis plastique Ø2,9) + tenue par l'embase DT13-6P
   Y 0            paroi avant : l'embase DT13-6P (soudée sur la carte) la traverse, collerette serrée dedans
   Z 0            dessous du fond
@@ -60,7 +60,6 @@ COL_R = R_IN + WALL / 2 + GROOVE_W / 2 + 0.8 + COL_D / 2
 LID_T = 2.4
 LIP_T, LIP_H, LIP_GAP = 1.4, 3.0, 0.35
 
-BUZ_D, BUZ_Y, BUZ_Z, BUZ_MEMBRANE = 12.0, 73.0, FLOOR + 17.0, 1.3   # paroi droite (X = L)
 
 # GPS : patch céramique 25 × 25 collé sous le couvercle, au-dessus du modem (loin de J1)
 GPS_PATCH, GPS_CX, GPS_CY = 25.5, 74.0, 30.0
@@ -178,11 +177,7 @@ def make_base():
         hx = at(dt_to_box(sx), 0)[0]
         body -= cyl(WALL + 4, DT_SCREW_D).rotate((90, 0, 0)).translate((hx, -W / 2 + 1, z))
 
-    # buzzer : logement sur la paroi droite X=L + membrane amincie
-    x, y, z = at(L, BUZ_Y, BUZ_Z)
-    holder = (cyl(9, BUZ_D + 3.2) - cyl(10, BUZ_D + 0.4).translate((0, 0, -0.5))).rotate((0, -90, 0))
-    body += holder.translate((x, y, z))
-    body -= cyl(WALL - BUZ_MEMBRANE + 0.01, BUZ_D - 2).rotate((0, 90, 0)).translate((x + BUZ_MEMBRANE, y, z))
+    # pas de buzzer dans cette version (pastilles TP5/TP6 de la carte laissées libres)
 
     # deux lignes décoratives sur les grandes faces
     for zg in (10.0, 15.0):
@@ -265,7 +260,7 @@ def check(base, lid_in_place):
     assert (fl ^ base).volume() < 0.5, f"collerette DT13 dans le fond ou les parois ({(fl ^ base).volume():.2f})"
     assert (fl ^ lid_in_place).volume() < 0.01, "collerette DT13 contre le couvercle"
     nut = fl
-    print("contrôles OK : carte, composants, embase DT13-6P, buzzer")
+    print("contrôles OK : carte, composants, embase DT13-6P")
 
 
 def export(man, path):

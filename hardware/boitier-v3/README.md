@@ -35,5 +35,5 @@ Même brochage que la prise diagnostic BRP : le câble Y se branche directement 
 ## À acheter
 - TE DT13-6P (Mouser), éventuellement le joint de collerette 1013-004-0606
 - 3 vis Plastite #4 × 1/4" (ou vis plastique 2,9 × 6,5) + 2 vis Plastite #6 × 3/8" (ou vis plastique 3,5 × 9,5)
-- 4 inserts thermo M3 (Ø4,0) + 4 vis M3 × 10, 4 vis plastique Ø2,9 × 6,5, cordon silicone Ø1,5, buzzer Ø12
+- 4 inserts thermo M3 (Ø4,0) + 4 vis M3 × 10, 4 vis plastique Ø2,9 × 6,5, cordon silicone Ø1,5
 - Antenne 4G souple U.FL, patch GPS 25 × 25 U.FL
