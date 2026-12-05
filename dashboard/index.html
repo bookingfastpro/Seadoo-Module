@@ -111,7 +111,9 @@
   .scene .home { fill: rgba(11, 122, 140, .12); stroke: var(--lagoon); stroke-width: 2; }
   .scene .trail { fill: none; stroke: var(--lagoon); stroke-width: 5; stroke-linecap: round; }
   .scene .trail-glow { fill: none; stroke: rgba(11, 122, 140, .25); stroke-width: 14; stroke-linecap: round; filter: blur(4px); }
-  .scene .jet path { fill: var(--buoy); stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
+  .scene .jet path { fill: var(--buoy); stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; transition: fill .3s var(--ease); }
+  .scene .jet.alarm path { fill: var(--port); }
+  .scene .jet.alarm .ring { stroke: var(--port); }
   .scene .ring { fill: none; stroke: var(--buoy-deep); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: sonar 2.2s var(--ease) infinite; }
   .scene .ring.b { animation-delay: 1.1s; }
   .scene .wake { fill: none; stroke: #fff; stroke-width: 2; opacity: .7; }
@@ -536,6 +538,7 @@
       if (isIn && !entered) { entered = true; alertTxt.textContent = `À ${v} km/h, à l'instant`; }
       if (u < 0.02) entered = false;
       zone.classList.toggle('hot', entered && u < 0.94);
+      jet.classList.toggle('alarm', entered && u < 0.94);      // fleche rouge dans la zone interdite
       alertEl.classList.toggle('show', entered && u < 0.94);
       if (loop) requestAnimationFrame(frame);
     };
