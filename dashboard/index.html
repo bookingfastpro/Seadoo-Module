@@ -28,14 +28,14 @@
     --buoy: #FFB400; --buoy-deep: #B87F00; --port: #D33A2C; --starboard: #148A5C; --lagoon: #0B7A8C; --amber: #C77A00;
     --display: 'Big Shoulders Display', 'Arial Narrow', sans-serif; --text: 'Instrument Sans', system-ui, sans-serif;
     --shadow: 0 24px 60px -24px rgba(14, 42, 59, .4); --ease: cubic-bezier(.2, .8, .2, 1);
-    --wrap: 1140px;
+    --wrap: 1680px; --gutter: clamp(20px, 5vw, 96px);
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
   body { margin: 0; background: var(--foam); color: var(--ink); font: 17px/1.6 var(--text); -webkit-font-smoothing: antialiased; }
   a { color: inherit; }
   :focus-visible { outline: 3px solid var(--lagoon); outline-offset: 3px; }
-  .wrap { width: min(var(--wrap), 100% - 40px); margin: 0 auto; }
+  .wrap { width: min(var(--wrap), 100% - 2 * var(--gutter)); margin: 0 auto; }
   h1, h2, h3 { font-family: var(--display); font-weight: 800; line-height: .95; letter-spacing: .005em; margin: 0; text-wrap: balance; }
   p { margin: 0; }
   .lead { font-size: 20px; color: var(--ink-2); max-width: 54ch; }
