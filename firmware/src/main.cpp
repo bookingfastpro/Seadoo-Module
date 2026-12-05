@@ -1723,6 +1723,11 @@ static void addStatus(JsonDocument &doc) {
   }
 }
 
+// Dernier point avant le sommeil : annonce toujours le jet-ski eteint. Sinon une trame
+// isolee pendant l'extinction (le tableau de bord se coupe en plusieurs temps) faisait
+// partir « contact mis » et le module restait affiche hors ligne au lieu d'en veille.
+static bool reportParked = false;
+
 // Construit le JSON d'un point (identique pour HTTPS et MQTT).
 static void buildReportBody(String &body, bool fix, float lat, float lon, float speed, float acc) {
   JsonDocument doc;
@@ -1736,7 +1741,7 @@ static void buildReportBody(String &body, bool fix, float lat, float lon, float 
     doc["gps_speed_kmh"] = speed;
     doc["hdop"] = acc;
   }
-  doc["can_alive"] = canAlive();
+  doc["can_alive"] = !reportParked && canAlive();
   doc["inhibit_active"] = inhibitActive;
   int csq = signalQuality();
   if (csq != 99) doc["rssi"] = csq;      // 99 = pas encore mesure : on n'envoie pas de faux signal
@@ -2507,7 +2512,11 @@ void loop() {
   }
   if (!alive) {
     // Jet-ski eteint et position envoyee : un dernier point puis sommeil profond.
-    if (lastCanMs != 0) sendReport(false);        // il vient de s'eteindre
+    if (lastCanMs != 0) {                         // il vient de s'eteindre
+      reportParked = true;
+      sendReport(false);
+      reportParked = false;
+    }
     goToSleep();
   }
   delay(2);
