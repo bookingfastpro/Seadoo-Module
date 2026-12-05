@@ -813,7 +813,7 @@ function renderPanel() {
       <div class="craft-id">${d.vehicle_make ? `${esc(d.vehicle_make)} ${esc(d.vehicle_model || '')} ${esc(d.vehicle_year || '')} · ` : ''}N° ${esc(d.serial || d.id)}${owner ? ' · <button class="linkish" data-act="vehicle">Changer de véhicule</button>' : ''}</div>
       <div class="craft-meta">
         <span class="chip ${on.level}"><span class="led"></span>${on.label}</span>
-        <span class="chip ${d.last_can_alive ? 'ok' : ''}"><span class="led"></span>Moteur ${d.last_can_alive ? 'allumé' : 'éteint'}</span>
+        <span class="chip ${engineOn(d) ? 'ok' : ''}"><span class="led"></span>Moteur ${engineOn(d) ? 'allumé' : 'éteint'}</span>
         ${sniff ? '<span class="chip sniff">Sniffer</span>' : ''}
         ${owner ? '' : `<span class="chip">Partagé · ${ROLES[role].label}</span>`}
       </div>
@@ -895,14 +895,14 @@ function renderList() {
   const items = devices.map((d) => {
     const t = latest[d.id] || {};
     const on = onlineState(d);
-    const speed = d.last_can_alive ? (t.speed_kmh ?? t.gps_speed_kmh ?? 0) : 0;   // moteur éteint : à l'arrêt
+    const speed = engineOn(d) ? (t.speed_kmh ?? t.gps_speed_kmh ?? 0) : 0;   // moteur éteint : à l'arrêt
     const fuel = (t.fuel_pct != null ? t : lastFuel[d.id])?.fuel_pct;
     return `<button class="mod" data-id="${esc(d.id)}" aria-label="Ouvrir ${esc(d.name)}">
       <span>
         <span class="mod-name"><span class="led ${on.level}"></span>${esc(d.name)}</span>
         <div class="mod-sub">${on.label}, dernier contact ${liveAgo(d.last_seen)}</div>
         <div class="mod-tags">
-          <span class="chip ${d.last_can_alive ? 'ok' : ''}"><span class="led"></span>Moteur ${d.last_can_alive ? 'allumé' : 'éteint'}</span>
+          <span class="chip ${engineOn(d) ? 'ok' : ''}"><span class="led"></span>Moteur ${engineOn(d) ? 'allumé' : 'éteint'}</span>
           <span class="chip ${fuel != null && fuel < 15 ? 'alert' : ''}">${svg('fuel')}Carburant ${fuel == null ? '—' : fmt(fuel) + ' %'}</span>
         </div>
       </span>
@@ -988,10 +988,13 @@ function notePosition(d, lat, lon) {
   d.last_lon = lon;
   return turned;
 }
+// Moteur allume = un vrai regime moteur, pas seulement le contact mis (bus CAN actif).
+const ENGINE_MIN_RPM = 400;
+const engineOn = (d) => !!d.last_can_alive && (latest[d.id]?.rpm ?? 0) >= ENGINE_MIN_RPM;
 const markerCls = (d) => `${onlineState(d).live ? 'live' : ''} ${view !== 'list' && d.id === selected ? 'sel' : ''}`;
 function markerIcon(d, cls) {
   // Fleche seulement moteur allume : a l'arret, l'ancien cap serait trompeur.
-  const h = d.last_can_alive ? heading[d.id] : null;
+  const h = engineOn(d) ? heading[d.id] : null;
   return L.divIcon({ className: `jk ${cls}`, iconSize: [0, 0],
     html: `<span class="jk-pulse"></span><span class="jk-pulse b"></span>${h != null ? `<svg class="jk-arrow" viewBox="0 0 24 24" style="transform:rotate(${Math.round(h)}deg)" aria-hidden="true"><path d="M12 2 20 21 12 16.5 4 21z"/></svg>` : '<span class="jk-dot"></span>'}<span class="jk-name">${esc(d.name)}</span>` });
 }
@@ -2381,7 +2384,12 @@ function playLive() {
     if (!q.length) continue;
     const smp = q.shift();
     const t = latest[id] || (latest[id] = {});
-    if (smp.rpm != null) t.rpm = smp.rpm;
+    if (smp.rpm != null) {
+      const d = devices.find((x) => x.id === id);
+      const was = d && engineOn(d);
+      t.rpm = smp.rpm;
+      if (d && engineOn(d) !== was) { renderPanel(); drawMarkers(); }   // demarrage / arret du moteur
+    }
     if (smp.spd != null) t.speed_kmh = smp.spd;
     if (id === selected && view === 'detail') setGauge(t);
   }
